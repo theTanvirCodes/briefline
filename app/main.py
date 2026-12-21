@@ -9,7 +9,6 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app.auth import LoginRateLimiter
 from app.config import Settings, load_settings
 from app.database import get_db, get_or_create_session_secret, init_db
 from app.models import PROJECT_STATUSES, format_date_short, format_timestamp
@@ -59,7 +58,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application.state.settings = cfg
     application.state.templates = templates
-    application.state.login_limiter = LoginRateLimiter()
 
     application.mount(
         "/static",

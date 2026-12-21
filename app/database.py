@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -67,6 +68,18 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip TEXT NOT NULL,
+    username TEXT NOT NULL,
+    attempted_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_login_attempts_lookup
+    ON login_attempts(ip, username, attempted_at);
+CREATE INDEX IF NOT EXISTS idx_login_attempts_time
+    ON login_attempts(attempted_at);
 
 CREATE INDEX IF NOT EXISTS idx_projects_token ON projects(public_token);
 CREATE INDEX IF NOT EXISTS idx_milestones_project ON milestones(project_id, position, id);
@@ -664,3 +677,56 @@ def update_admin_account(
             """,
             (key, val),
         )
+
+
+def check_login_rate_limit(
+    conn: sqlite3.Connection,
+    ip: str,
+    username: str,
+    window_seconds: int = 300,
+    max_per_ip_user: int = 5,
+    max_per_ip: int = 15,
+) -> int:
+    """Return Retry-After seconds (>0) if blocked, or 0 if allowed."""
+    now = int(time.time())
+    cutoff = now - window_seconds
+    conn.execute("DELETE FROM login_attempts WHERE attempted_at <= ?", (cutoff,))
+
+    pair_row = conn.execute(
+        """
+        SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest
+        FROM login_attempts
+        WHERE ip = ? AND username = ? AND attempted_at > ?
+        """,
+        (ip, username.lower(), cutoff),
+    ).fetchone()
+
+    ip_row = conn.execute(
+        """
+        SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest
+        FROM login_attempts
+        WHERE ip = ? AND attempted_at > ?
+        """,
+        (ip, cutoff),
+    ).fetchone()
+
+    retry = 0
+    if pair_row["cnt"] >= max_per_ip_user and pair_row["oldest"] is not None:
+        retry = max(retry, int(window_seconds - (now - pair_row["oldest"])) + 1)
+    if ip_row["cnt"] >= max_per_ip and ip_row["oldest"] is not None:
+        retry = max(retry, int(window_seconds - (now - ip_row["oldest"])) + 1)
+    return max(0, retry)
+
+
+def record_failed_login(conn: sqlite3.Connection, ip: str, username: str) -> None:
+    conn.execute(
+        "INSERT INTO login_attempts (ip, username, attempted_at) VALUES (?, ?, ?)",
+        (ip, username.lower(), int(time.time())),
+    )
+
+
+def clear_failed_logins(conn: sqlite3.Connection, ip: str, username: str) -> None:
+    conn.execute(
+        "DELETE FROM login_attempts WHERE ip = ? AND username = ?",
+        (ip, username.lower()),
+    )

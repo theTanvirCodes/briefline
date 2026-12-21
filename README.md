@@ -113,13 +113,14 @@ Before exposing Briefline on a public domain (behind Caddy, Nginx, or Cloudflare
 1. Complete `/admin/setup` on first visit (or set `ADMIN_PASSWORD` and `SECRET_KEY` in `.env` for headless deploys).
 2. Set `COOKIE_SECURE=true` and `APP_BASE_URL` to your HTTPS domain.
 3. Keep `SEED_DEMO=false` (the default).
-4. Back up your SQLite database regularly (`docker compose cp briefline:/app/data/portal.db ./portal-backup.db`).
+4. Add reverse-proxy rate limiting (Caddy, Nginx, or Cloudflare) in front of `/admin/login` as an extra layer alongside Briefline's built-in SQLite-backed rate limiter.
+5. Back up your SQLite database regularly (`docker compose cp briefline:/app/data/portal.db ./portal-backup.db`).
 
 ## Tech Stack
 
 - **Backend:** Python 3.12, FastAPI, SQLite (WAL)
 - **Frontend:** Jinja2, self-hosted Tailwind CSS v4, vendored HTMX (admin only), self-hosted Instrument Sans
-- **Security:** Non-root Docker user, `scrypt` password hashing, signed `HttpOnly` session cookies (`itsdangerous`), CSRF + same-origin protection on `/admin/setup` and all admin mutations, login rate limiting, timing-safe verification, and strict CSP
+- **Security:** Non-root Docker user, `scrypt` password hashing, signed `HttpOnly` session cookies (`itsdangerous`), CSRF + same-origin protection on `/admin/setup` and all admin mutations, SQLite-backed login rate limiting (persists across restarts and workers), timing-safe verification, and strict CSP
 
 ## License
 

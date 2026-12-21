@@ -281,7 +281,11 @@ def test_first_run_setup_creates_hashed_admin_and_locks_permanently(tmp_path):
         assert new_ok.headers["location"] == "/admin"
 
 
-def test_login_rate_limiting_blocks_brute_force(client: TestClient, test_settings: Settings):
+def test_login_rate_limiting_blocks_brute_force_and_persists_across_restarts(
+    client: TestClient, test_settings: Settings
+):
+    from app.main import create_app
+
     for _ in range(5):
         resp = client.post(
             "/admin/login",
@@ -301,3 +305,17 @@ def test_login_rate_limiting_blocks_brute_force(client: TestClient, test_setting
     assert blocked.status_code == 429
     assert int(blocked.headers.get("retry-after", "0")) > 0
     assert "Too many failed sign-in attempts" in blocked.text
+
+    # A fresh app instance (process restart or second worker) still enforces the lockout via SQLite
+    restarted_app = create_app(test_settings)
+    with TestClient(restarted_app) as restarted_client:
+        still_blocked = restarted_client.post(
+            "/admin/login",
+            data={
+                "username": test_settings.admin_username,
+                "password": test_settings.admin_password,
+            },
+            follow_redirects=False,
+        )
+        assert still_blocked.status_code == 429
+        assert int(still_blocked.headers.get("retry-after", "0")) > 0

@@ -23,6 +23,8 @@ from app.database import (
     add_milestone,
     add_update,
     archive_project,
+    check_login_rate_limit,
+    clear_failed_logins,
     count_projects,
     create_initial_admin_account,
     create_project,
@@ -39,6 +41,7 @@ from app.database import (
     list_projects,
     list_updates,
     move_milestone,
+    record_failed_login,
     restore_milestone,
     restore_update,
     rotate_project_token,
@@ -262,13 +265,12 @@ async def login_submit(
     settings = request.app.state.settings
     clean_username = username.strip()
     client_ip = request.client.host if request.client else "unknown"
-    limiter = request.app.state.login_limiter
 
     with get_db(settings.database_path) as conn:
         db_account = get_admin_account(conn)
         ws = get_workspace_settings(conn, settings.agency_name, settings.agency_contact)
+        retry_after = check_login_rate_limit(conn, client_ip, clean_username)
 
-    retry_after = limiter.check(client_ip, clean_username)
     if retry_after > 0:
         logger.warning(
             "Rate-limited admin login attempt ip=%s user=%s retry_after=%ds",
@@ -291,7 +293,8 @@ async def login_submit(
 
     authed_user = verify_credentials(clean_username, password, settings, db_account=db_account)
     if not authed_user:
-        limiter.record_failure(client_ip, clean_username)
+        with get_db(settings.database_path) as conn:
+            record_failed_login(conn, client_ip, clean_username)
         logger.warning(
             "Failed admin login attempt ip=%s user=%s",
             client_ip,
@@ -308,7 +311,8 @@ async def login_submit(
             status_code=401,
         )
 
-    limiter.reset(client_ip, clean_username)
+    with get_db(settings.database_path) as conn:
+        clear_failed_logins(conn, client_ip, clean_username)
     resp = RedirectResponse(url="/admin", status_code=303)
     create_session_cookie(resp, authed_user, settings, secret_key=_signing_secret(request))
     return resp
