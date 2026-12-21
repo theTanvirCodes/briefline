@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.auth import (
     clear_session_cookie,
+    clear_setup_csrf_cookie,
     create_session_cookie,
+    create_setup_csrf_cookie,
     get_admin_session,
     hash_password,
     verify_credentials,
     verify_csrf,
+    verify_setup_csrf,
 )
+
+logger = logging.getLogger("briefline.auth")
 from app.database import (
     add_deliverable,
     add_milestone,
@@ -141,7 +148,10 @@ async def setup_page(request: Request):
         target = "/admin" if _require_admin(request) else "/admin/login"
         return RedirectResponse(url=target, status_code=303)
     settings = request.app.state.settings
-    return request.app.state.templates.TemplateResponse(
+    import secrets as _secrets
+
+    setup_csrf = _secrets.token_urlsafe(24)
+    resp = request.app.state.templates.TemplateResponse(
         request=request,
         name="setup.html",
         context={
@@ -150,8 +160,11 @@ async def setup_page(request: Request):
             "username": "",
             "agency_contact": "" if settings.agency_contact == "contact@example.com" else settings.agency_contact,
             "whatsapp_number": settings.whatsapp_number,
+            "setup_csrf": setup_csrf,
         },
     )
+    create_setup_csrf_cookie(resp, settings, _signing_secret(request), token=setup_csrf)
+    return resp
 
 
 @router.post("/setup")
@@ -162,11 +175,15 @@ async def setup_submit(
     confirm_password: str = Form(...),
     agency_contact: str = Form(""),
     whatsapp_number: str = Form(""),
+    csrf_token: str = Form(""),
 ):
     if not _needs_initial_setup(request):
         raise HTTPException(status_code=403, detail="Initial setup is already complete.")
 
     settings = request.app.state.settings
+    secret = _signing_secret(request)
+    verify_setup_csrf(request, csrf_token, secret)
+
     clean_username = username.strip()
     clean_contact = agency_contact.strip()
     clean_whatsapp = whatsapp_number.strip()
@@ -180,7 +197,7 @@ async def setup_submit(
         error = "Passwords do not match."
 
     if error:
-        return request.app.state.templates.TemplateResponse(
+        resp = request.app.state.templates.TemplateResponse(
             request=request,
             name="setup.html",
             context={
@@ -189,9 +206,11 @@ async def setup_submit(
                 "username": clean_username,
                 "agency_contact": clean_contact,
                 "whatsapp_number": clean_whatsapp,
+                "setup_csrf": csrf_token,
             },
             status_code=400,
         )
+        return resp
 
     pw_hash = hash_password(password)
     with get_db(settings.database_path) as conn:
@@ -206,7 +225,8 @@ async def setup_submit(
         raise HTTPException(status_code=403, detail="Initial setup is already complete.")
 
     resp = RedirectResponse(url="/admin", status_code=303)
-    create_session_cookie(resp, clean_username, settings, secret_key=_signing_secret(request))
+    clear_setup_csrf_cookie(resp)
+    create_session_cookie(resp, clean_username, settings, secret_key=secret)
     return resp
 
 
@@ -240,23 +260,55 @@ async def login_submit(
         return RedirectResponse(url="/admin/setup", status_code=303)
 
     settings = request.app.state.settings
+    clean_username = username.strip()
+    client_ip = request.client.host if request.client else "unknown"
+    limiter = request.app.state.login_limiter
+
     with get_db(settings.database_path) as conn:
         db_account = get_admin_account(conn)
         ws = get_workspace_settings(conn, settings.agency_name, settings.agency_contact)
 
-    authed_user = verify_credentials(username.strip(), password, settings, db_account=db_account)
+    retry_after = limiter.check(client_ip, clean_username)
+    if retry_after > 0:
+        logger.warning(
+            "Rate-limited admin login attempt ip=%s user=%s retry_after=%ds",
+            client_ip,
+            clean_username,
+            retry_after,
+        )
+        resp = request.app.state.templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={
+                "agency_name": ws["agency_name"],
+                "error": "Too many failed sign-in attempts. Please wait a few minutes and try again.",
+                "username": clean_username,
+            },
+            status_code=429,
+        )
+        resp.headers["Retry-After"] = str(retry_after)
+        return resp
+
+    authed_user = verify_credentials(clean_username, password, settings, db_account=db_account)
     if not authed_user:
+        limiter.record_failure(client_ip, clean_username)
+        logger.warning(
+            "Failed admin login attempt ip=%s user=%s",
+            client_ip,
+            clean_username,
+        )
         return request.app.state.templates.TemplateResponse(
             request=request,
             name="login.html",
             context={
                 "agency_name": ws["agency_name"],
                 "error": "Invalid username or password.",
-                "username": username.strip(),
+                "username": clean_username,
             },
             status_code=401,
         )
 
+    limiter.reset(client_ip, clean_username)
     resp = RedirectResponse(url="/admin", status_code=303)
     create_session_cookie(resp, authed_user, settings, secret_key=_signing_secret(request))
     return resp

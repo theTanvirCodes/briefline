@@ -2,16 +2,98 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
+import time
+from urllib.parse import urlparse
+
 from fastapi import HTTPException, Request, Response
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from app.config import Settings
 
 SESSION_COOKIE_NAME = "pcp_admin_session"
+SETUP_CSRF_COOKIE_NAME = "pcp_setup_csrf"
+_SETUP_CSRF_MAX_AGE = 60 * 30
 _SCRYPT_N = 16384
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_DKLEN = 32
+
+
+class LoginRateLimiter:
+    """In-memory sliding-window rate limiter for failed admin logins."""
+
+    def __init__(
+        self,
+        window_seconds: int = 300,
+        max_per_ip_user: int = 5,
+        max_per_ip: int = 15,
+    ) -> None:
+        self.window_seconds = window_seconds
+        self.max_per_ip_user = max_per_ip_user
+        self.max_per_ip = max_per_ip
+        self._lock = threading.Lock()
+        self._by_ip_user: dict[tuple[str, str], list[float]] = {}
+        self._by_ip: dict[str, list[float]] = {}
+
+    def _prune(self, timestamps: list[float], now: float) -> list[float]:
+        cutoff = now - self.window_seconds
+        return [t for t in timestamps if t > cutoff]
+
+    def _maybe_evict(self, now: float) -> None:
+        if len(self._by_ip_user) > 2048:
+            self._by_ip_user = {
+                k: pruned
+                for k, v in self._by_ip_user.items()
+                if (pruned := self._prune(v, now))
+            }
+        if len(self._by_ip) > 2048:
+            self._by_ip = {
+                k: pruned
+                for k, v in self._by_ip.items()
+                if (pruned := self._prune(v, now))
+            }
+
+    def check(self, ip: str, username: str) -> int:
+        """Return Retry-After seconds (>0) if blocked, or 0 if allowed."""
+        now = time.monotonic()
+        key = (ip, username.lower())
+        with self._lock:
+            pair_hits = self._prune(self._by_ip_user.get(key, []), now)
+            ip_hits = self._prune(self._by_ip.get(ip, []), now)
+            if pair_hits:
+                self._by_ip_user[key] = pair_hits
+            else:
+                self._by_ip_user.pop(key, None)
+            if ip_hits:
+                self._by_ip[ip] = ip_hits
+            else:
+                self._by_ip.pop(ip, None)
+
+            retry = 0
+            if len(pair_hits) >= self.max_per_ip_user:
+                retry = max(retry, int(self.window_seconds - (now - pair_hits[0])) + 1)
+            if len(ip_hits) >= self.max_per_ip:
+                retry = max(retry, int(self.window_seconds - (now - ip_hits[0])) + 1)
+            return max(0, retry)
+
+    def record_failure(self, ip: str, username: str) -> None:
+        now = time.monotonic()
+        key = (ip, username.lower())
+        with self._lock:
+            self._maybe_evict(now)
+            pair_hits = self._prune(self._by_ip_user.get(key, []), now)
+            pair_hits.append(now)
+            self._by_ip_user[key] = pair_hits
+
+            ip_hits = self._prune(self._by_ip.get(ip, []), now)
+            ip_hits.append(now)
+            self._by_ip[ip] = ip_hits
+
+    def reset(self, ip: str, username: str) -> None:
+        key = (ip, username.lower())
+        with self._lock:
+            self._by_ip_user.pop(key, None)
 
 
 def hash_password(password: str) -> str:
@@ -49,6 +131,69 @@ def verify_password_hash(password: str, stored_hash: str) -> bool:
 
 def _serializer(secret_key: str) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(secret_key, salt="pcp-admin-session-v1")
+
+
+def _setup_csrf_serializer(secret_key: str) -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(secret_key, salt="pcp-setup-csrf-v1")
+
+
+def create_setup_csrf_cookie(
+    response: Response,
+    settings: Settings,
+    secret_key: str,
+    token: str | None = None,
+) -> str:
+    raw_token = token or secrets.token_urlsafe(24)
+    signed = _setup_csrf_serializer(secret_key).dumps({"csrf": raw_token})
+    response.set_cookie(
+        key=SETUP_CSRF_COOKIE_NAME,
+        value=signed,
+        max_age=_SETUP_CSRF_MAX_AGE,
+        httponly=True,
+        samesite="strict",
+        secure=settings.cookie_secure,
+        path="/admin/setup",
+    )
+    return raw_token
+
+
+def clear_setup_csrf_cookie(response: Response) -> None:
+    response.delete_cookie(key=SETUP_CSRF_COOKIE_NAME, path="/admin/setup")
+
+
+def _verify_same_origin(request: Request) -> None:
+    expected_host = request.url.netloc.lower()
+    origin = request.headers.get("origin")
+    if origin is not None:
+        if origin == "null" or urlparse(origin).netloc.lower() != expected_host:
+            raise HTTPException(status_code=403, detail="Cross-origin setup request blocked.")
+        return
+    referer = request.headers.get("referer")
+    if referer is not None:
+        if urlparse(referer).netloc.lower() != expected_host:
+            raise HTTPException(status_code=403, detail="Cross-origin setup request blocked.")
+
+
+def verify_setup_csrf(
+    request: Request,
+    form_csrf: str,
+    secret_key: str,
+) -> None:
+    _verify_same_origin(request)
+    cookie_val = request.cookies.get(SETUP_CSRF_COOKIE_NAME)
+    if not cookie_val or not form_csrf:
+        raise HTTPException(status_code=403, detail="Invalid or missing setup CSRF token.")
+    try:
+        payload = _setup_csrf_serializer(secret_key).loads(
+            cookie_val, max_age=_SETUP_CSRF_MAX_AGE
+        )
+    except (BadSignature, SignatureExpired):
+        raise HTTPException(status_code=403, detail="Invalid or expired setup CSRF token.")
+    expected = str(payload.get("csrf", "")) if isinstance(payload, dict) else ""
+    if not expected or not secrets.compare_digest(
+        expected.encode("utf-8"), form_csrf.encode("utf-8")
+    ):
+        raise HTTPException(status_code=403, detail="Invalid or missing setup CSRF token.")
 
 
 def verify_credentials(

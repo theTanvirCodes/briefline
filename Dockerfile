@@ -11,7 +11,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-RUN mkdir -p /app/data
+RUN useradd --system --uid 10001 --create-home briefline \
+    && mkdir -p /app/data \
+    && chown -R briefline:briefline /app
+
+USER briefline
 
 EXPOSE 8000
 

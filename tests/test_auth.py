@@ -106,10 +106,41 @@ def test_first_run_setup_creates_hashed_admin_and_locks_permanently(tmp_path):
         assert r2.status_code == 303
         assert r2.headers["location"] == "/admin/setup"
 
-        # Setup page renders without credential hints
+        # Setup page renders without credential hints and sets signed HttpOnly setup CSRF cookie
         setup_page = tc.get("/admin/setup")
         assert setup_page.status_code == 200
         assert "Create admin account" in setup_page.text
+        import re
+
+        m_csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', setup_page.text)
+        assert m_csrf, "Missing hidden setup CSRF token"
+        setup_csrf = m_csrf.group(1)
+
+        # Missing CSRF token is blocked
+        no_csrf = tc.post(
+            "/admin/setup",
+            data={
+                "username": "tanvir",
+                "password": "strong-password-99",
+                "confirm_password": "strong-password-99",
+            },
+            follow_redirects=False,
+        )
+        assert no_csrf.status_code == 403
+
+        # Cross-origin POST is blocked even with a valid token
+        bad_origin = tc.post(
+            "/admin/setup",
+            data={
+                "username": "tanvir",
+                "password": "strong-password-99",
+                "confirm_password": "strong-password-99",
+                "csrf_token": setup_csrf,
+            },
+            headers={"Origin": "https://evil.example"},
+            follow_redirects=False,
+        )
+        assert bad_origin.status_code == 403
 
         # Reject short password or mismatch
         bad = tc.post(
@@ -118,6 +149,7 @@ def test_first_run_setup_creates_hashed_admin_and_locks_permanently(tmp_path):
                 "username": "tanvir",
                 "password": "short",
                 "confirm_password": "short",
+                "csrf_token": setup_csrf,
             },
             follow_redirects=False,
         )
@@ -130,6 +162,7 @@ def test_first_run_setup_creates_hashed_admin_and_locks_permanently(tmp_path):
                 "username": "tanvir",
                 "password": "strong-password-99",
                 "confirm_password": "different-password",
+                "csrf_token": setup_csrf,
             },
             follow_redirects=False,
         )
@@ -145,6 +178,7 @@ def test_first_run_setup_creates_hashed_admin_and_locks_permanently(tmp_path):
                 "confirm_password": "strong-password-99",
                 "agency_contact": "hello@tanvir.dev",
                 "whatsapp_number": "+880 1711-223344",
+                "csrf_token": setup_csrf,
             },
             follow_redirects=False,
         )
@@ -245,3 +279,25 @@ def test_first_run_setup_creates_hashed_admin_and_locks_permanently(tmp_path):
         )
         assert new_ok.status_code == 303
         assert new_ok.headers["location"] == "/admin"
+
+
+def test_login_rate_limiting_blocks_brute_force(client: TestClient, test_settings: Settings):
+    for _ in range(5):
+        resp = client.post(
+            "/admin/login",
+            data={"username": test_settings.admin_username, "password": "wrong-password"},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 401
+
+    blocked = client.post(
+        "/admin/login",
+        data={
+            "username": test_settings.admin_username,
+            "password": test_settings.admin_password,
+        },
+        follow_redirects=False,
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers.get("retry-after", "0")) > 0
+    assert "Too many failed sign-in attempts" in blocked.text

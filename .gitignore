@@ -32,6 +32,7 @@ Thumbs.db
 # Internal agent handoff notes
 PROJECT_SYNC.md
 briefline-conversation.md
+briefline-public-repo-review.md
 
 # Temporary build tools (compiled CSS is committed in app/static/css/)
 node_modules/

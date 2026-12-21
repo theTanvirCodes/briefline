@@ -11,6 +11,9 @@ services:
         required: false
     environment:
       DATABASE_PATH: /app/data/portal.db
-      SEED_DEMO: "${SEED_DEMO:-true}"
+      SEED_DEMO: "${SEED_DEMO:-false}"
     volumes:
-      - ./data:/app/data
+      - briefline_data:/app/data
+
+volumes:
+  briefline_data:

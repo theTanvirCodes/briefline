@@ -22,6 +22,7 @@
       {% endif %}
 
       <form method="post" action="/admin/setup" class="space-y-4">
+        <input type="hidden" name="csrf_token" value="{{ setup_csrf }}" />
         <div>
           <label for="setup-username" class="block text-xs font-medium text-ink-secondary">Username</label>
           <input
