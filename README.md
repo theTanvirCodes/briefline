@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="app/static/brand/logo-lockup.svg" alt="Briefline" width="216" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="app/static/brand/logo-lockup-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="app/static/brand/logo-lockup.svg" />
+    <img src="app/static/brand/logo-lockup.svg" alt="Briefline" width="216" />
+  </picture>
 </p>
 
 <p align="center">
