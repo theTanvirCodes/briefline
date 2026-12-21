@@ -1,0 +1,162 @@
+<div
+  id="magic-link-panel"
+  {% if oob_magic_panel %}hx-swap-oob="outerHTML"{% endif %}
+  class="rounded-lg border border-hairline bg-sheet"
+>
+  <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+    <h2 class="text-sm font-medium text-ink">Client link</h2>
+    {% if link_effectively_live %}
+    <span class="inline-flex items-center gap-1.5 text-xs text-moss">
+      <span class="h-1.5 w-1.5 rounded-full bg-moss"></span>
+      Live
+    </span>
+    {% elif project.archived %}
+    <span class="text-xs text-ink-muted">Archived</span>
+    {% elif link_expired %}
+    <span class="text-xs text-ochre">Expired</span>
+    {% else %}
+    <span class="text-xs text-brick">Paused</span>
+    {% endif %}
+  </div>
+
+  <div class="p-5">
+    {% if flash %}
+    <div data-auto-dismiss="4500" class="ui-banner mb-4 rounded-lg border border-moss/20 bg-moss-soft px-3 py-2 text-xs text-moss">
+      {{ flash }}
+    </div>
+    {% endif %}
+
+    <div>
+      <div class="flex items-center justify-between gap-2">
+        <label for="portal-url-input" class="text-xs font-medium text-ink-secondary">Shareable URL</label>
+        <a
+          href="/p/{{ project.public_token }}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="ui-control inline-flex items-center gap-1 text-xs text-ink-secondary hover:text-ink"
+        >
+          <span>Open</span>
+          <svg class="h-4 w-4 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          </svg>
+        </a>
+      </div>
+      <div class="mt-2 flex items-center gap-2">
+        <input
+          id="portal-url-input"
+          type="text"
+          readonly
+          value="{{ portal_url }}"
+          class="h-9 min-w-0 flex-1 rounded-lg border border-hairline bg-paper px-3 text-xs text-ink-secondary focus:outline-none"
+        />
+        <button
+          type="button"
+          data-copy-target="#portal-url-input"
+          data-copied-label="Copied"
+          class="ui-control h-9 shrink-0 rounded-lg bg-accent px-3 text-xs font-medium text-sheet hover:bg-accent-hover cursor-pointer"
+        >
+          Copy link
+        </button>
+      </div>
+    </div>
+
+    <div class="mt-5 rounded-lg border border-hairline bg-paper p-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-medium text-ink-secondary">Update message</span>
+        <button
+          type="button"
+          data-copy-target="#whatsapp-snippet-text"
+          data-copied-label="Copied"
+          class="ui-control inline-flex h-7 items-center gap-1.5 rounded-md border border-hairline bg-sheet px-2.5 text-xs font-medium text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+        >
+          <svg class="h-4 w-4 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+            <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+          </svg>
+          Copy
+        </button>
+      </div>
+      <textarea
+        id="whatsapp-snippet-text"
+        readonly
+        rows="3"
+        class="mt-2 block w-full resize-none border-0 bg-transparent p-0 text-xs leading-relaxed text-ink-secondary focus:outline-none"
+      >{{ whatsapp_snippet }}</textarea>
+    </div>
+
+    <div class="mt-5 space-y-4 border-t border-hairline pt-4">
+      <div class="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          hx-post="/admin/projects/{{ project.id }}/token/rotate"
+          hx-target="#magic-link-panel"
+          hx-swap="outerHTML"
+          hx-confirm="Reset client link?"
+          data-confirm-title="Reset client link?"
+          data-confirm-message="This creates a new link and immediately disables the current URL."
+          data-confirm-label="Reset link"
+          data-confirm-tone="accent"
+          class="ui-control inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-hairline bg-sheet px-3 text-xs font-medium text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+        >
+          <svg class="h-4 w-4 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+          Reset link
+        </button>
+
+        <button
+          type="button"
+          hx-post="/admin/projects/{{ project.id }}/token/toggle"
+          hx-target="#magic-link-panel"
+          hx-swap="outerHTML"
+          {% if project.archived %}disabled title="Unarchive the project first"{% endif %}
+          class="ui-control inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 {{ 'border-ochre/20 bg-ochre-soft text-ochre hover:border-ochre/40' if project.link_active else 'border-moss/20 bg-moss-soft text-moss hover:border-moss/40' }}"
+        >
+          {{ 'Pause link' if project.link_active else 'Enable link' }}
+        </button>
+      </div>
+
+      <form
+        hx-post="/admin/projects/{{ project.id }}/token/expiry"
+        hx-target="#magic-link-panel"
+        hx-swap="outerHTML"
+        class="flex items-end gap-2"
+      >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <div class="flex-1">
+          <label for="link-expiry-input" class="block text-xs font-medium text-ink-secondary">
+            Expiry date (UTC)
+          </label>
+          <input
+            id="link-expiry-input"
+            name="link_expires_at"
+            type="date"
+            value="{{ project.link_expires_at or '' }}"
+            class="mt-1.5 block h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-xs tabular-nums text-ink focus:border-ink focus:bg-sheet focus:outline-none"
+          />
+        </div>
+        <button
+          type="submit"
+          class="ui-control h-9 rounded-lg border border-hairline bg-sheet px-3 text-xs font-medium text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+        >
+          Save
+        </button>
+        {% if project.link_expires_at %}
+        <button
+          type="button"
+          hx-post="/admin/projects/{{ project.id }}/token/expiry"
+          hx-vals='{"link_expires_at": ""}'
+          hx-target="#magic-link-panel"
+          hx-swap="outerHTML"
+          class="ui-control h-9 rounded-lg border border-hairline bg-sheet px-3 text-xs text-ink-muted hover:border-hairline-strong hover:text-ink cursor-pointer"
+        >
+          Clear
+        </button>
+        {% endif %}
+      </form>
+    </div>
+  </div>
+</div>

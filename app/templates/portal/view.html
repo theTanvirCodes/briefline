@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-paper">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>{{ project.title }} — {{ agency_name or 'Briefline' }}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_v }}" />
+  <link rel="stylesheet" href="/static/css/styles.css?v={{ asset_v }}" />
+</head>
+<body class="min-h-full bg-paper text-ink selection:bg-ink selection:text-sheet">
+  {% set sm = PROJECT_STATUSES.get(project.status, PROJECT_STATUSES['in_progress']) %}
+  <div class="docket-enter mx-auto max-w-2xl px-4 py-8 sm:px-6 sm:py-12">
+    <header class="mb-5 flex items-center gap-2.5">
+      <img src="/static/brand/logo-mark.svg" alt="" width="24" height="24" class="h-6 w-6 shrink-0" />
+      <span class="text-sm font-medium text-ink">{{ agency_name or 'Briefline' }}</span>
+    </header>
+
+    <article class="divide-y divide-hairline overflow-hidden rounded-xl border border-hairline bg-sheet">
+      <section class="p-6 sm:p-7">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <span class="text-sm text-ink-secondary">{{ project.client_name }}</span>
+          <span class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium {{ sm.badge_class }}">
+            <span class="h-1.5 w-1.5 rounded-full {{ sm.dot_class }}"></span>
+            {{ sm.label }}
+          </span>
+        </div>
+
+        <h1 class="mt-3 text-2xl font-medium text-ink sm:text-[30px] sm:leading-[1.15]">
+          {{ project.title }}
+        </h1>
+
+        {% if project.summary %}
+        <p class="mt-2.5 text-sm leading-relaxed text-ink-secondary">
+          {{ project.summary }}
+        </p>
+        {% endif %}
+
+        <dl class="mt-5 flex flex-wrap gap-x-8 gap-y-3 border-t border-hairline pt-4">
+          {% if project.est_delivery %}
+          <div class="flex items-start gap-2">
+            <svg class="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="18" height="18" x="3" y="4" rx="2" />
+              <path d="M16 2v4M8 2v4M3 10h18" />
+            </svg>
+            <div>
+              <dt class="text-xs text-ink-muted">Target delivery</dt>
+              <dd class="mt-0.5 text-sm text-ink">{{ project.est_delivery }}</dd>
+            </div>
+          </div>
+          {% endif %}
+
+          <div class="flex items-start gap-2">
+            <svg class="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 6v6l4 2" />
+            </svg>
+            <div>
+              <dt class="text-xs text-ink-muted">Updated</dt>
+              <dd class="mt-0.5 text-sm tabular-nums text-ink">{{ project.updated_at | format_ts }}</dd>
+            </div>
+          </div>
+        </dl>
+
+        {% if milestones %}
+        <div class="mt-5 border-t border-hairline pt-4">
+          <div class="flex items-baseline justify-between gap-3">
+            <div class="text-sm font-medium text-ink">
+              {{ progress.step_label }}
+            </div>
+            <div class="shrink-0 text-xs tabular-nums {{ 'text-moss' if progress.percent == 100 else 'text-accent-ink' }}">
+              {{ progress.percent }}%
+            </div>
+          </div>
+
+          <div
+            class="mt-2.5 flex gap-1.5"
+            role="progressbar"
+            aria-label="Project progress"
+            aria-valuenow="{{ progress.percent }}"
+            aria-valuemin="0"
+            aria-valuemax="100"
+          >
+            {% for m in milestones %}
+            <span
+              class="h-2 flex-1 rounded-[3px]
+                {% if m.status == 'completed' %}bg-moss
+                {% elif m.status == 'in_progress' %}bg-accent
+                {% else %}bg-raised{% endif %}"
+              title="{{ m.title }} ({{ m.status | replace('_', ' ') }})"
+            ></span>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+      </section>
+
+      <section class="p-6 sm:p-7">
+        <div class="flex items-baseline justify-between gap-3">
+          <h2 class="text-sm font-medium text-ink">Updates</h2>
+          {% if updates %}
+          <span class="text-xs tabular-nums text-ink-muted">{{ updates | length }}</span>
+          {% endif %}
+        </div>
+
+        {% if updates %}
+        <ul class="mt-4 divide-y divide-hairline">
+          {% for u in updates %}
+          <li class="py-3.5 first:pt-0 last:pb-0">
+            <div class="text-xs tabular-nums text-ink-muted">{{ u.created_at | format_ts }}</div>
+            <p class="mt-1 whitespace-pre-line text-sm leading-relaxed text-ink">{{ u.body }}</p>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="mt-3 text-sm text-ink-secondary">No updates posted yet</p>
+        {% endif %}
+      </section>
+
+      {% if deliverables %}
+      <section class="p-6 sm:p-7">
+        <div class="flex items-baseline justify-between gap-3">
+          <h2 class="text-sm font-medium text-ink">Deliverables</h2>
+          <span class="text-xs tabular-nums text-ink-muted">{{ deliverables | length }}</span>
+        </div>
+
+        <div class="mt-4 space-y-2.5">
+          {% for d in deliverables %}
+          <a
+            href="{{ d.url }}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="ui-control group flex items-center justify-between gap-4 rounded-lg border border-hairline bg-paper px-4 py-3 hover:border-hairline-strong hover:bg-sheet"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-medium text-ink group-hover:text-accent-ink">
+                  {{ d.label }}
+                </span>
+                <span class="rounded-md px-2 py-0.5 text-xs font-medium {{ 'bg-moss-soft text-moss' if d.status == 'final' else 'bg-ochre-soft text-ochre' }}">
+                  {{ 'Final' if d.status == 'final' else 'Draft' }}
+                </span>
+              </div>
+              <div class="mt-0.5 text-xs text-ink-muted">{{ d.category }}</div>
+            </div>
+
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted group-hover:text-ink">
+              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+              </svg>
+            </span>
+          </a>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
+      {% if milestones %}
+      <section class="p-6 sm:p-7">
+        <div class="flex items-baseline justify-between gap-3">
+          <h2 class="text-sm font-medium text-ink">Roadmap</h2>
+          <span class="text-xs tabular-nums text-ink-muted">
+            {{ progress.completed }}/{{ progress.total }}
+          </span>
+        </div>
+
+        <ol class="mt-5">
+          {% for m in milestones %}
+          <li class="relative flex gap-4 {{ '' if loop.last else 'pb-6' }}">
+            {% if not loop.last %}
+            <span
+              aria-hidden="true"
+              class="absolute left-[13px] top-7 h-[calc(100%-20px)] w-px {{ 'bg-moss/40' if m.status == 'completed' else 'bg-hairline-strong' }}"
+            ></span>
+            {% endif %}
+
+            <div class="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs font-medium tabular-nums
+              {% if m.status == 'completed' %}bg-moss-soft text-moss
+              {% elif m.status == 'in_progress' %}bg-accent text-sheet
+              {% else %}border border-hairline bg-paper text-ink-muted{% endif %}">
+              {% if m.status == 'completed' %}
+              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+              {% else %}
+              {{ "%02d" % loop.index }}
+              {% endif %}
+            </div>
+
+            <div class="min-w-0 flex-1 pt-0.5">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <span class="text-sm font-medium {{ 'text-ink-muted' if m.status == 'completed' else 'text-ink' }}">
+                  {{ m.title }}
+                </span>
+                {% if m.status == 'in_progress' %}
+                <span class="text-xs text-accent-ink">Current</span>
+                {% elif m.status == 'completed' %}
+                <span class="text-xs text-moss">Done</span>
+                {% endif %}
+              </div>
+              {% if m.description %}
+              <p class="mt-1 text-xs leading-relaxed text-ink-secondary">{{ m.description }}</p>
+              {% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+      </section>
+      {% endif %}
+    </article>
+
+    {% if agency_contact or whatsapp_url %}
+    <footer class="mt-6 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-center text-xs text-ink-muted">
+      <span>Questions?</span>
+      {% if agency_contact %}
+      {% if '@' in agency_contact %}
+      <a href="mailto:{{ agency_contact }}" class="text-ink-secondary underline underline-offset-2 hover:text-ink">{{ agency_contact }}</a>
+      {% else %}
+      <span class="text-ink-secondary">{{ agency_contact }}</span>
+      {% endif %}
+      {% endif %}
+      {% if agency_contact and whatsapp_url %}
+      <span aria-hidden="true" class="text-hairline-strong">|</span>
+      {% endif %}
+      {% if whatsapp_url %}
+      <a href="{{ whatsapp_url }}" target="_blank" rel="noopener noreferrer" class="text-ink-secondary underline underline-offset-2 hover:text-ink">WhatsApp</a>
+      {% endif %}
+    </footer>
+    {% endif %}
+  </div>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<div id="updates-section" class="rounded-lg border border-hairline bg-sheet">
+  <div class="flex items-baseline justify-between gap-2 border-b border-hairline px-5 py-3.5">
+    <h2 class="text-sm font-medium text-ink">Updates</h2>
+    {% if updates %}
+    <span class="text-xs tabular-nums text-ink-muted">{{ updates | length }}</span>
+    {% endif %}
+  </div>
+
+  <div class="p-5">
+    {% if update_error %}
+    <div data-auto-dismiss="5000" class="ui-banner mb-4 rounded-lg border border-brick/20 bg-brick-soft px-3 py-2 text-xs text-brick">
+      {{ update_error }}
+    </div>
+    {% endif %}
+
+    {% if deleted_update %}
+    <div data-auto-dismiss="8000" class="ui-banner mb-4 flex items-center justify-between gap-3 rounded-lg border border-hairline bg-paper px-3 py-2 text-xs text-ink-secondary">
+      <span>Update removed</span>
+      <button
+        type="button"
+        hx-post="/admin/projects/{{ project.id }}/updates/{{ deleted_update.id }}/restore"
+        hx-target="#updates-section"
+        hx-swap="outerHTML"
+        class="ui-control shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent-ink hover:bg-accent-soft cursor-pointer"
+      >
+        Undo
+      </button>
+    </div>
+    {% endif %}
+
+    <form
+      hx-post="/admin/projects/{{ project.id }}/updates"
+      hx-target="#updates-section"
+      hx-swap="outerHTML"
+      class="space-y-3"
+    >
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <textarea
+        name="body"
+        rows="2"
+        required
+        placeholder="Write a short status update..."
+        class="block w-full rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+      ></textarea>
+      <div class="flex justify-end">
+        <button
+          type="submit"
+          class="ui-control h-9 rounded-lg bg-ink px-4 text-xs font-medium text-sheet hover:bg-ink/90 cursor-pointer"
+        >
+          Post update
+        </button>
+      </div>
+    </form>
+
+    {% if updates %}
+    <ul class="mt-5 divide-y divide-hairline border-t border-hairline">
+      {% for u in updates %}
+      <li class="flex items-start justify-between gap-4 py-3.5 last:pb-0">
+        <div class="min-w-0 flex-1">
+          <div class="text-xs tabular-nums text-ink-muted">{{ u.created_at | format_ts }}</div>
+          <p class="mt-1 whitespace-pre-line text-sm leading-relaxed text-ink">{{ u.body }}</p>
+        </div>
+        <button
+          type="button"
+          hx-post="/admin/projects/{{ project.id }}/updates/{{ u.id }}/delete"
+          hx-target="#updates-section"
+          hx-swap="outerHTML"
+          hx-confirm="Delete this update?"
+          data-confirm-title="Delete this update?"
+          data-confirm-message="You can undo this immediately after deleting."
+          data-confirm-label="Delete"
+          data-confirm-tone="danger"
+          title="Delete update"
+          aria-label="Delete update"
+          class="ui-control flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-brick-soft hover:text-brick cursor-pointer"
+        >
+          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />
+          </svg>
+        </button>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="mt-4 border-t border-hairline pt-4 text-xs text-ink-muted">
+      No updates yet
+    </p>
+    {% endif %}
+  </div>
+</div>

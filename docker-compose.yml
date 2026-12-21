@@ -1,0 +1,16 @@
+services:
+  briefline:
+    build: .
+    image: briefline:local
+    container_name: briefline
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_PATH: /app/data/portal.db
+      SEED_DEMO: "${SEED_DEMO:-true}"
+    volumes:
+      - ./data:/app/data

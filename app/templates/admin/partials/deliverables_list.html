@@ -1,0 +1,117 @@
+<div id="deliverables-section" class="rounded-lg border border-hairline bg-sheet">
+  <div class="flex items-baseline justify-between gap-2 border-b border-hairline px-5 py-3.5">
+    <h2 class="text-sm font-medium text-ink">Deliverables</h2>
+    {% if deliverables %}
+    <span class="text-xs tabular-nums text-ink-muted">{{ deliverables | length }}</span>
+    {% endif %}
+  </div>
+
+  <div class="px-5">
+    {% if deliverable_error %}
+    <div data-auto-dismiss="5000" class="ui-banner mt-4 rounded-lg border border-brick/20 bg-brick-soft px-3 py-2 text-xs text-brick">
+      {{ deliverable_error }}
+    </div>
+    {% endif %}
+
+    {% if deliverables %}
+    <ul class="divide-y divide-hairline">
+      {% for d in deliverables %}
+      <li class="flex items-start justify-between gap-3 py-3">
+        <div class="min-w-0 flex-1">
+          <a
+            href="{{ d.url }}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex max-w-full items-center gap-1 text-xs font-medium text-ink hover:text-accent-ink"
+          >
+            <span class="truncate">{{ d.label }}</span>
+            <svg class="h-4 w-4 shrink-0 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            </svg>
+          </a>
+          <div class="mt-1 flex items-center gap-2 text-xs text-ink-muted">
+            <span class="shrink-0">{{ d.category }}</span>
+            <span aria-hidden="true" class="text-hairline-strong">|</span>
+            <span class="truncate">{{ d.url }}</span>
+          </div>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            hx-post="/admin/projects/{{ project.id }}/deliverables/{{ d.id }}/toggle"
+            hx-target="#deliverables-section"
+            hx-swap="outerHTML"
+            title="Toggle Draft or Final"
+            class="ui-control h-7 rounded-md px-2 text-xs font-medium cursor-pointer {{ 'bg-moss-soft text-moss' if d.status == 'final' else 'bg-ochre-soft text-ochre' }}"
+          >
+            {{ 'Final' if d.status == 'final' else 'Draft' }}
+          </button>
+          <button
+            type="button"
+            hx-post="/admin/projects/{{ project.id }}/deliverables/{{ d.id }}/delete"
+            hx-target="#deliverables-section"
+            hx-swap="outerHTML"
+            hx-confirm="Delete this deliverable link?"
+            data-confirm-title="Delete this deliverable?"
+            data-confirm-message="This link will be removed from the client page."
+            data-confirm-label="Delete"
+            data-confirm-tone="danger"
+            title="Delete deliverable"
+            aria-label="Delete deliverable"
+            class="ui-control flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-brick-soft hover:text-brick cursor-pointer"
+          >
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />
+            </svg>
+          </button>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="py-4 text-xs text-ink-muted">No links yet</p>
+    {% endif %}
+
+    <form
+      hx-post="/admin/projects/{{ project.id }}/deliverables"
+      hx-target="#deliverables-section"
+      hx-swap="outerHTML"
+      class="space-y-3 border-t border-hairline py-4"
+    >
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input
+        name="label"
+        type="text"
+        required
+        placeholder="Link label"
+        class="block h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-xs text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+      />
+      <div class="flex gap-3">
+        <input
+          name="url"
+          type="url"
+          required
+          placeholder="https://..."
+          class="h-9 min-w-0 flex-1 rounded-lg border border-hairline bg-paper px-3 text-xs text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+        />
+        <select
+          name="status"
+          class="ui-select appearance-none h-9 w-28 shrink-0 rounded-lg border border-hairline bg-paper pl-3 text-xs text-ink focus:border-ink focus:bg-sheet focus:outline-none"
+        >
+          <option value="draft">Draft</option>
+          <option value="final">Final</option>
+        </select>
+      </div>
+      <button
+        type="submit"
+        class="ui-control inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-ink px-4 text-xs font-medium text-sheet hover:bg-ink/90 cursor-pointer"
+      >
+        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        Add link
+      </button>
+    </form>
+  </div>
+</div>

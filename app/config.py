@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from dotenv import load_dotenv
+
+load_dotenv(override=False)
+
+
+PLACEHOLDER_ADMIN_PASSWORDS = frozenset({"", "change-me-to-a-strong-password"})
+PLACEHOLDER_SECRET_KEYS = frozenset({"", "change-me-to-a-long-random-secret-key"})
+
+
+@dataclass(frozen=True)
+class Settings:
+    agency_name: str
+    agency_contact: str
+    whatsapp_number: str
+    admin_username: str
+    admin_password: str
+    secret_key: str
+    app_base_url: str
+    database_path: str
+    cookie_secure: bool
+    seed_demo: bool
+    session_max_age: int
+
+    @property
+    def has_env_admin_password(self) -> bool:
+        return self.admin_password.strip() not in PLACEHOLDER_ADMIN_PASSWORDS
+
+    @property
+    def has_explicit_secret_key(self) -> bool:
+        return self.secret_key.strip() not in PLACEHOLDER_SECRET_KEYS
+
+
+def load_settings() -> Settings:
+    return Settings(
+        agency_name=os.getenv("AGENCY_NAME", "Briefline").strip() or "Briefline",
+        agency_contact=os.getenv("AGENCY_CONTACT", "contact@example.com").strip(),
+        whatsapp_number=os.getenv("AGENCY_WHATSAPP", "").strip(),
+        admin_username=os.getenv("ADMIN_USERNAME", "admin").strip() or "admin",
+        admin_password=os.getenv("ADMIN_PASSWORD", ""),
+        secret_key=os.getenv("SECRET_KEY", ""),
+        app_base_url=os.getenv("APP_BASE_URL", "").strip().rstrip("/"),
+        database_path=os.getenv("DATABASE_PATH", "./data/portal.db").strip() or "./data/portal.db",
+        cookie_secure=os.getenv("COOKIE_SECURE", "false").strip().lower() in ("1", "true", "yes"),
+        seed_demo=os.getenv("SEED_DEMO", "false").strip().lower() in ("1", "true", "yes"),
+        session_max_age=int(os.getenv("SESSION_MAX_AGE", str(60 * 60 * 24 * 7))),
+    )

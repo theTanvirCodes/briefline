@@ -1,0 +1,117 @@
+<div id="projects-table-wrap">
+{% if projects %}
+<div class="space-y-3.5">
+  {% for p in projects %}
+  {% set sm = PROJECT_STATUSES.get(p.status, PROJECT_STATUSES['in_progress']) %}
+  <div class="ui-control rounded-xl border border-hairline bg-sheet p-5 hover:border-hairline-strong sm:p-6">
+    <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <div class="min-w-0 flex-1">
+        <!-- Client name + Status badge (no middle dot, no Live label) -->
+        <div class="flex flex-wrap items-center gap-2.5 text-xs">
+          <span class="text-ink-secondary">{{ p.client_name }}</span>
+          <span class="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-medium {{ sm.badge_class }}">
+            <span class="h-1.5 w-1.5 rounded-full {{ sm.dot_class }}"></span>
+            {{ sm.label }}
+          </span>
+          {% if p.archived %}
+          <span class="text-ink-muted">Archived</span>
+          {% elif p.link_expired %}
+          <span class="text-ochre">Expired</span>
+          {% elif not p.link_active %}
+          <span class="text-ink-muted">Paused</span>
+          {% endif %}
+        </div>
+
+        <!-- Project Title -->
+        <a
+          href="/admin/projects/{{ p.id }}"
+          class="mt-2 block text-base font-medium text-ink hover:text-accent-ink sm:text-lg"
+        >
+          {{ p.title }}
+        </a>
+
+        <!-- Progress bar + percentage only (no "Step X of Y" line) -->
+        {% if p.milestones %}
+        <div class="mt-3.5 flex max-w-md items-center gap-3">
+          <div class="flex flex-1 gap-1.5" role="img" aria-label="{{ p.progress.completed }} of {{ p.progress.total }} steps completed">
+            {% for ms in p.milestones %}
+            <span class="h-1.5 flex-1 rounded-[3px]
+              {% if ms.status == 'completed' %}bg-moss
+              {% elif ms.status == 'in_progress' %}bg-accent
+              {% else %}bg-raised{% endif %}"></span>
+            {% endfor %}
+          </div>
+          <span class="shrink-0 text-xs tabular-nums text-ink-muted">{{ p.progress.percent }}%</span>
+        </div>
+        {% endif %}
+
+        <!-- Target date | Updated timestamp -->
+        <div class="mt-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted">
+          {% if p.est_delivery %}
+          <span>Target: <span class="text-ink-secondary">{{ p.est_delivery }}</span></span>
+          <span aria-hidden="true" class="text-hairline-strong">|</span>
+          {% endif %}
+          <span class="tabular-nums">Updated: {{ p.updated_at | format_ts }}</span>
+        </div>
+      </div>
+
+      <!-- Actions: Copy link + Manage (Preview removed) -->
+      <div class="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap" {% if loop.first %}data-tour="project-actions"{% endif %}>
+        {% if p.link_live %}
+        <button
+          type="button"
+          data-copy-text="{{ p.portal_url }}"
+          data-copied-label="Copied"
+          class="ui-control inline-flex h-8 items-center gap-1.5 rounded-lg border border-hairline bg-sheet px-3 text-xs font-medium text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+        >
+          <svg class="h-4 w-4 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+            <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+          </svg>
+          Copy link
+        </button>
+        {% endif %}
+        <a
+          href="/admin/projects/{{ p.id }}"
+          class="ui-control inline-flex h-8 items-center gap-1.5 rounded-lg bg-ink px-3.5 text-xs font-medium text-sheet hover:bg-ink/90"
+        >
+          <span>Manage</span>
+          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12h14m-6-6 6 6-6 6" />
+          </svg>
+        </a>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% elif q %}
+<div class="rounded-xl border border-hairline bg-sheet px-6 py-10 text-center">
+  <p class="text-sm text-ink-secondary">No projects matching "{{ q }}"</p>
+  <a
+    href="/admin?view={{ view }}"
+    class="ui-control mt-3 inline-flex h-8 items-center rounded-lg border border-hairline bg-sheet px-3 text-xs font-medium text-ink-secondary hover:border-hairline-strong hover:text-ink"
+  >
+    Clear search
+  </a>
+</div>
+{% else %}
+<div class="rounded-xl border border-dashed border-hairline-strong bg-sheet px-6 py-12 text-center">
+  <h2 class="text-sm font-medium text-ink">
+    {% if view == 'archived' %}No archived projects{% else %}No projects yet{% endif %}
+  </h2>
+  {% if view != 'archived' %}
+  <button
+    type="button"
+    data-open-modal="new-project-modal"
+    class="ui-control mt-4 inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-sheet hover:bg-accent-hover cursor-pointer"
+  >
+    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+    New project
+  </button>
+  {% endif %}
+</div>
+{% endif %}
+</div>

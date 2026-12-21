@@ -1,0 +1,215 @@
+<div id="milestones-section" class="rounded-lg border border-hairline bg-sheet">
+  <div class="border-b border-hairline px-5 py-3.5">
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <div class="flex items-baseline gap-2.5">
+        <h2 class="text-sm font-medium text-ink">Milestones</h2>
+        {% if progress.step_label %}
+        <span class="text-xs text-ink-muted">{{ progress.step_label }}</span>
+        {% endif %}
+      </div>
+      {% if progress.total > 0 %}
+      <span class="text-xs tabular-nums text-ink-secondary">
+        {{ progress.percent }}%
+      </span>
+      {% endif %}
+    </div>
+
+    {% if milestones %}
+    <div class="mt-3 flex gap-1" role="img" aria-label="{{ progress.completed }} of {{ progress.total }} steps completed">
+      {% for m in milestones %}
+      <span class="ui-segment h-1.5 flex-1 rounded-[2px]
+        {% if m.status == 'completed' %}bg-moss
+        {% elif m.status == 'in_progress' %}bg-accent
+        {% else %}bg-raised{% endif %}"></span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="px-5">
+    {% if milestone_error %}
+    <div data-auto-dismiss="5000" class="ui-banner mt-4 rounded-lg border border-brick/20 bg-brick-soft px-3 py-2 text-xs text-brick">
+      {{ milestone_error }}
+    </div>
+    {% endif %}
+
+    {% if deleted_milestone %}
+    <div data-auto-dismiss="8000" class="ui-banner mt-4 flex items-center justify-between gap-3 rounded-lg border border-hairline bg-paper px-3 py-2 text-xs text-ink-secondary">
+      <span class="truncate">Removed "{{ deleted_milestone.title }}"</span>
+      <button
+        type="button"
+        hx-post="/admin/projects/{{ project.id }}/milestones/{{ deleted_milestone.id }}/restore"
+        hx-target="#milestones-section"
+        hx-swap="outerHTML"
+        class="ui-control shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent-ink hover:bg-accent-soft cursor-pointer"
+      >
+        Undo
+      </button>
+    </div>
+    {% endif %}
+
+    {% if milestones %}
+    <ul class="divide-y divide-hairline">
+      {% for m in milestones %}
+      <li class="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex min-w-0 items-start gap-3">
+          <span class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-medium tabular-nums
+            {% if m.status == 'completed' %}bg-moss-soft text-moss
+            {% elif m.status == 'in_progress' %}bg-accent text-sheet
+            {% else %}border border-hairline bg-paper text-ink-muted{% endif %}">
+            {% if m.status == 'completed' %}
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+            {% else %}
+            {{ "%02d" % loop.index }}
+            {% endif %}
+          </span>
+          <div class="min-w-0">
+            <div class="text-sm font-medium {{ 'text-ink-muted line-through' if m.status == 'completed' else 'text-ink' }}">
+              {{ m.title }}
+            </div>
+            {% if m.description %}
+            <p class="mt-0.5 text-xs text-ink-secondary">{{ m.description }}</p>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="flex shrink-0 flex-wrap items-center gap-2 pl-9 sm:flex-nowrap sm:pl-0">
+          <div class="inline-flex rounded-lg border border-hairline bg-paper p-0.5 text-xs">
+            <button
+              type="button"
+              hx-post="/admin/projects/{{ project.id }}/milestones/{{ m.id }}/status"
+              hx-vals='{"status": "pending"}'
+              hx-target="#milestones-section"
+              hx-swap="outerHTML"
+              class="ui-control h-7 rounded-md px-2.5 cursor-pointer {{ 'bg-sheet font-medium text-ink border border-hairline' if m.status == 'pending' else 'text-ink-muted hover:text-ink' }}"
+            >
+              Pending
+            </button>
+            <button
+              type="button"
+              hx-post="/admin/projects/{{ project.id }}/milestones/{{ m.id }}/status"
+              hx-vals='{"status": "in_progress"}'
+              hx-target="#milestones-section"
+              hx-swap="outerHTML"
+              class="ui-control h-7 rounded-md px-2.5 cursor-pointer {{ 'bg-accent font-medium text-sheet' if m.status == 'in_progress' else 'text-ink-muted hover:text-ink' }}"
+            >
+              Active
+            </button>
+            <button
+              type="button"
+              hx-post="/admin/projects/{{ project.id }}/milestones/{{ m.id }}/status"
+              hx-vals='{"status": "completed"}'
+              hx-target="#milestones-section"
+              hx-swap="outerHTML"
+              class="ui-control h-7 rounded-md px-2.5 cursor-pointer {{ 'bg-moss font-medium text-sheet' if m.status == 'completed' else 'text-ink-muted hover:text-ink' }}"
+            >
+              Done
+            </button>
+          </div>
+
+          <div class="inline-flex items-center gap-0.5">
+            <button
+              type="button"
+              hx-post="/admin/projects/{{ project.id }}/milestones/{{ m.id }}/move"
+              hx-vals='{"direction": "up"}'
+              hx-target="#milestones-section"
+              hx-swap="outerHTML"
+              {% if loop.first %}disabled{% endif %}
+              title="Move up"
+              aria-label="Move up"
+              class="ui-control flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-raised hover:text-ink disabled:cursor-default disabled:opacity-25 cursor-pointer"
+            >
+              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m18 15-6-6-6 6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              hx-post="/admin/projects/{{ project.id }}/milestones/{{ m.id }}/move"
+              hx-vals='{"direction": "down"}'
+              hx-target="#milestones-section"
+              hx-swap="outerHTML"
+              {% if loop.last %}disabled{% endif %}
+              title="Move down"
+              aria-label="Move down"
+              class="ui-control flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-raised hover:text-ink disabled:cursor-default disabled:opacity-25 cursor-pointer"
+            >
+              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              hx-post="/admin/projects/{{ project.id }}/milestones/{{ m.id }}/delete"
+              hx-target="#milestones-section"
+              hx-swap="outerHTML"
+              hx-confirm="Delete this milestone?"
+              data-confirm-title="Delete this milestone?"
+              data-confirm-message="You can undo this immediately after deleting."
+              data-confirm-label="Delete"
+              data-confirm-tone="danger"
+              title="Delete milestone"
+              aria-label="Delete milestone"
+              class="ui-control flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-brick-soft hover:text-brick cursor-pointer"
+            >
+              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    <form
+      hx-post="/admin/projects/{{ project.id }}/milestones"
+      hx-target="#milestones-section"
+      hx-swap="outerHTML"
+      class="space-y-3 border-t border-hairline py-4"
+    >
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="grid gap-3 sm:grid-cols-2">
+        <input
+          name="title"
+          type="text"
+          required
+          placeholder="Step title"
+          class="h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-xs text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+        />
+        <input
+          name="description"
+          type="text"
+          placeholder="Short note (optional)"
+          class="h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-xs text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+        />
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <select
+          name="status"
+          class="ui-select appearance-none h-9 w-36 rounded-lg border border-hairline bg-paper pl-3 text-xs text-ink focus:border-ink focus:bg-sheet focus:outline-none"
+        >
+          <option value="pending">Pending</option>
+          <option value="in_progress">Active</option>
+          <option value="completed">Done</option>
+        </select>
+        <button
+          type="submit"
+          class="ui-control inline-flex h-9 items-center gap-1.5 rounded-lg bg-ink px-4 text-xs font-medium text-sheet hover:bg-ink/90 cursor-pointer"
+        >
+          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Add step
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if oob_magic_panel %}
+{% include "admin/partials/magic_link_panel.html" %}
+{% endif %}

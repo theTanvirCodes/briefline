@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}{{ project.title }}{% endblock %}
+
+{% block subheader %}
+{% set sm = PROJECT_STATUSES.get(project.status, PROJECT_STATUSES['in_progress']) %}
+<div class="border-b border-hairline bg-sheet">
+  <div class="mx-auto flex min-h-12 max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+    <div class="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+      <a
+        href="/admin"
+        class="ui-control inline-flex items-center gap-1.5 text-ink-muted hover:text-ink"
+      >
+        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M19 12H5m6-6-6 6 6 6" />
+        </svg>
+        <span>Projects</span>
+      </a>
+      <span class="text-ink-muted">/</span>
+      <h1 class="truncate font-medium text-ink">{{ project.title }}</h1>
+      <span class="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium {{ sm.badge_class }}">
+        <span class="h-1.5 w-1.5 rounded-full {{ sm.dot_class }}"></span>
+        {{ sm.label }}
+      </span>
+    </div>
+
+    <div class="flex items-center gap-2">
+      {% if project.archived %}
+      <form method="post" action="/admin/projects/{{ project.id }}/unarchive">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button
+          type="submit"
+          class="ui-control h-8 rounded-lg border border-hairline bg-sheet px-3 text-xs font-medium text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+        >
+          Unarchive
+        </button>
+      </form>
+      {% else %}
+      <form
+        method="post"
+        action="/admin/projects/{{ project.id }}/archive"
+        data-confirm-title="Archive this project?"
+        data-confirm-message="Its public client link will be disabled immediately."
+        data-confirm-label="Archive"
+        data-confirm-tone="default"
+      >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button
+          type="submit"
+          class="ui-control h-8 rounded-lg border border-hairline bg-sheet px-3 text-xs font-medium text-ink-secondary hover:border-hairline-strong hover:text-ink cursor-pointer"
+        >
+          Archive
+        </button>
+      </form>
+      {% endif %}
+
+      <form
+        method="post"
+        action="/admin/projects/{{ project.id }}/delete"
+        data-confirm-title="Delete this project?"
+        data-confirm-message="This permanently removes the project along with all milestones, updates, and deliverables."
+        data-confirm-label="Delete"
+        data-confirm-tone="danger"
+      >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button
+          type="submit"
+          class="ui-control h-8 rounded-lg border border-brick/20 bg-sheet px-3 text-xs font-medium text-brick hover:bg-brick-soft cursor-pointer"
+        >
+          Delete
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="onboarding-state" class="hidden" data-page="project" data-setup-done="1" data-tour-done="{{ '1' if project_tour_completed else '0' }}"></div>
+<div class="space-y-5">
+  {% if saved == '1' %}
+  <div data-auto-dismiss="4500" class="ui-banner rounded-lg border border-moss/20 bg-moss-soft px-4 py-2.5 text-xs text-moss">
+    Changes saved
+  </div>
+  {% elif saved == 'settings' %}
+  <div data-auto-dismiss="4500" class="ui-banner rounded-lg border border-moss/20 bg-moss-soft px-4 py-2.5 text-xs text-moss">
+    Workspace settings saved
+  </div>
+  {% elif saved == 'archived' %}
+  <div data-auto-dismiss="4500" class="ui-banner rounded-lg border border-hairline bg-raised px-4 py-2.5 text-xs text-ink-secondary">
+    Project archived. Client link is inactive
+  </div>
+  {% elif saved == 'unarchived' %}
+  <div data-auto-dismiss="4500" class="ui-banner rounded-lg border border-moss/20 bg-moss-soft px-4 py-2.5 text-xs text-moss">
+    Project unarchived. Re-enable the client link when ready
+  </div>
+  {% endif %}
+
+  <div class="grid gap-5 lg:grid-cols-12">
+    <div class="space-y-5 lg:col-span-7">
+      {% set oob_magic_panel = false %}
+      <div data-tour="milestones">
+        {% include "admin/partials/milestones_list.html" %}
+      </div>
+
+      <div data-tour="updates">
+        {% include "admin/partials/updates_list.html" %}
+      </div>
+
+      <div data-tour="project-details" class="rounded-lg border border-hairline bg-sheet">
+        <div class="flex items-baseline justify-between gap-2 border-b border-hairline px-5 py-3.5">
+          <h2 class="text-sm font-medium text-ink">Project details</h2>
+        </div>
+
+        <form method="post" action="/admin/projects/{{ project.id }}/edit" class="space-y-4 p-5">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label for="edit-client" class="block text-xs font-medium text-ink-secondary">Client name</label>
+              <input
+                id="edit-client"
+                name="client_name"
+                type="text"
+                required
+                placeholder="Client name"
+                value="{{ project.client_name }}"
+                class="mt-2 block h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+              />
+            </div>
+            <div>
+              <label for="edit-status" class="block text-xs font-medium text-ink-secondary">Status</label>
+              <select
+                id="edit-status"
+                name="status"
+                class="ui-select appearance-none mt-2 block h-9 w-full rounded-lg border border-hairline bg-paper pl-3 text-sm text-ink focus:border-ink focus:bg-sheet focus:outline-none"
+              >
+                {% for key, meta in statuses.items() %}
+                <option value="{{ key }}" {{ 'selected' if key == project.status else '' }}>{{ meta.label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label for="edit-title" class="block text-xs font-medium text-ink-secondary">Project title</label>
+              <input
+                id="edit-title"
+                name="title"
+                type="text"
+                required
+                placeholder="Project title"
+                value="{{ project.title }}"
+                class="mt-2 block h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+              />
+            </div>
+            <div>
+              <label for="edit-delivery" class="block text-xs font-medium text-ink-secondary">Target delivery</label>
+              <input
+                id="edit-delivery"
+                name="est_delivery"
+                type="text"
+                value="{{ project.est_delivery }}"
+                placeholder="Target date"
+                class="mt-2 block h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label for="edit-summary" class="block text-xs font-medium text-ink-secondary">Summary <span class="font-normal text-ink-muted">(visible to client)</span></label>
+            <textarea
+              id="edit-summary"
+              name="summary"
+              rows="2"
+              placeholder="Brief project summary"
+              class="mt-2 block w-full rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+            >{{ project.summary }}</textarea>
+          </div>
+
+          <div class="flex justify-end">
+            <button
+              type="submit"
+              class="ui-control h-9 rounded-lg bg-ink px-4 text-xs font-medium text-sheet hover:bg-ink/90 cursor-pointer"
+            >
+              Save changes
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="space-y-5 lg:col-span-5">
+      {% set oob_magic_panel = false %}
+      <div data-tour="client-link">
+        {% include "admin/partials/magic_link_panel.html" %}
+      </div>
+
+      <div data-tour="deliverables">
+        {% include "admin/partials/deliverables_list.html" %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
