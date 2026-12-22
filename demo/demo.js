@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "briefline_static_demo_v1";
+  const STORAGE_KEY = "briefline_static_demo_v2";
   const STATUS_META = {
     on_track: { label: "On track", badge: "bg-moss-soft text-moss", dot: "bg-moss" },
     in_progress: { label: "In progress", badge: "bg-raised text-ink", dot: "bg-ink" },

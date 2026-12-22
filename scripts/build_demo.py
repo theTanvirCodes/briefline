@@ -203,6 +203,24 @@ def render_index_html() -> str:
         </div>
       </section>
 
+      <section class="p-6 sm:px-8 sm:py-6">
+        <div class="flex items-baseline justify-between gap-2">
+          <h2 class="text-xs font-medium text-ink-secondary">Quick overview</h2>
+          <span class="text-xs text-ink-muted">Under 1 minute</span>
+        </div>
+        <div class="mt-3 overflow-hidden rounded-lg border border-hairline bg-paper">
+          <video
+            controls
+            playsinline
+            preload="metadata"
+            poster="./static/social-preview.png"
+            class="block w-full"
+          >
+            <source src="./static/intro.mp4" type="video/mp4" />
+          </video>
+        </div>
+      </section>
+
       <section class="bg-paper/50 p-6 sm:px-8 sm:py-5">
         <h2 class="text-xs font-medium text-ink-secondary">Try it right in your browser</h2>
         <ul class="mt-3 grid gap-2.5 text-xs text-ink-secondary sm:grid-cols-3">
@@ -458,13 +476,19 @@ def build(output_dir: Path) -> None:
     (static_out / "css").mkdir(parents=True)
     (static_out / "js").mkdir(parents=True)
 
-    # Copy real self-hosted brand, fonts, favicon, and social preview card
+    # Copy real self-hosted brand, fonts, favicon, social preview card, and intro video
     shutil.copytree(ROOT / "app" / "static" / "fonts", static_out / "fonts")
     shutil.copytree(ROOT / "app" / "static" / "brand", static_out / "brand")
     shutil.copy2(ROOT / "app" / "static" / "favicon.svg", static_out / "favicon.svg")
-    social_src = ROOT / "docs" / "social-preview.png"
-    if social_src.exists():
-        shutil.copy2(social_src, static_out / "social-preview.png")
+    demo_social = ROOT / "demo" / "social-preview.png"
+    fallback_social = ROOT / "docs" / "social-preview.png"
+    if demo_social.exists():
+        shutil.copy2(demo_social, static_out / "social-preview.png")
+    elif fallback_social.exists():
+        shutil.copy2(fallback_social, static_out / "social-preview.png")
+    intro_video = ROOT / "demo" / "intro.mp4"
+    if intro_video.exists():
+        shutil.copy2(intro_video, static_out / "intro.mp4")
 
     # Copy compiled Tailwind CSS with relative font paths so GitHub Pages subpaths work
     css_src = (ROOT / "app" / "static" / "css" / "styles.css").read_text(encoding="utf-8")
