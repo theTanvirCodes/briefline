@@ -26,8 +26,6 @@ class Settings:
     session_max_age: int
     setup_token: str = ""
     allowed_hosts: tuple[str, ...] = ()
-    demo_mode: bool = False
-    demo_reset_minutes: int = 30
 
     @property
     def has_env_admin_password(self) -> bool:
@@ -47,14 +45,6 @@ def _parse_allowed_hosts(raw: str) -> tuple[str, ...]:
     return tuple(hosts)
 
 
-def _parse_positive_int(raw: str, default: int) -> int:
-    try:
-        val = int((raw or "").strip())
-        return val if val > 0 else default
-    except ValueError:
-        return default
-
-
 def load_settings() -> Settings:
     return Settings(
         agency_name=os.getenv("AGENCY_NAME", "Briefline").strip() or "Briefline",
@@ -67,9 +57,7 @@ def load_settings() -> Settings:
         database_path=os.getenv("DATABASE_PATH", "./data/portal.db").strip() or "./data/portal.db",
         cookie_secure=os.getenv("COOKIE_SECURE", "false").strip().lower() in ("1", "true", "yes"),
         seed_demo=os.getenv("SEED_DEMO", "false").strip().lower() in ("1", "true", "yes"),
-        session_max_age=_parse_positive_int(os.getenv("SESSION_MAX_AGE", ""), 60 * 60 * 24 * 7),
+        session_max_age=int(os.getenv("SESSION_MAX_AGE", str(60 * 60 * 24 * 7))),
         setup_token=os.getenv("SETUP_TOKEN", "").strip(),
         allowed_hosts=_parse_allowed_hosts(os.getenv("ALLOWED_HOSTS", "")),
-        demo_mode=os.getenv("DEMO_MODE", "false").strip().lower() in ("1", "true", "yes"),
-        demo_reset_minutes=_parse_positive_int(os.getenv("DEMO_RESET_MINUTES", ""), 30),
     )

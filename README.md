@@ -114,8 +114,6 @@ pytest -v
 | `DATABASE_PATH` | `./data/portal.db` | SQLite file path (`/app/data/portal.db` in Docker) |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving behind HTTPS |
 | `SEED_DEMO` | `false` | Set `true` to populate sample projects on an empty database (keep `false` in production) |
-| `DEMO_MODE` | `false` | Optional public sandbox mode (enables 1-click demo entry, disables account edits, auto-resets sample data; keep `false` for normal use) |
-| `DEMO_RESET_MINUTES` | `30` | Reset interval in minutes when `DEMO_MODE=true` |
 | `BIND_ADDRESS` | `127.0.0.1` | Host interface bound by `docker-compose.yml` (set `0.0.0.0` only if testing directly over LAN) |
 | `PORT` | `8000` | Host port exposed by `docker-compose.yml` |
 

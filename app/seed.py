@@ -8,23 +8,7 @@ from app.database import (
     add_update,
     create_project,
     get_db,
-    save_workspace_settings,
 )
-
-
-def reset_demo_data(db_path: str, default_contact: str = "contact@example.com", default_whatsapp: str = "") -> None:
-    """Clear projects and restore fresh demo sample data without invalidating active sessions."""
-    with get_db(db_path) as conn:
-        conn.execute("DELETE FROM projects")
-        save_workspace_settings(
-            conn,
-            agency_contact=default_contact,
-            whatsapp_number=default_whatsapp,
-            setup_completed=True,
-            tour_completed=False,
-            project_tour_completed=False,
-        )
-    seed_demo_data(db_path)
 
 
 def seed_demo_data(db_path: str) -> bool:
