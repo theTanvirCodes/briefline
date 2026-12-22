@@ -15,14 +15,7 @@
   <code>Python 3.12+</code> · <code>FastAPI</code> · <code>SQLite</code> · <code>Docker Compose</code> · <code>MIT License</code>
 </p>
 
-
-
 https://github.com/user-attachments/assets/9489518f-0a7d-4764-9f53-e53bc67b38b0
-
-
-<p align="center">
-  <img src="docs/screenshots/hero-client-portal.png" alt="Briefline public client status portal" width="860" />
-</p>
 
 ## Why Briefline
 
@@ -38,6 +31,11 @@ Briefline gives each client a calm, bookmarkable status page (`/p/<token>`) show
 | **Deployment** | Single Docker container + SQLite | Hosted SaaS only | Hosted SaaS only |
 
 ## Screenshots
+
+### Public Client Portal
+<p align="center">
+  <img src="docs/screenshots/hero-client-portal.png" alt="Briefline public client status portal" width="840" />
+</p>
 
 ### Admin Dashboard
 <p align="center">
