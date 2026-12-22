@@ -23,6 +23,21 @@
 
       <form method="post" action="/admin/setup" class="space-y-4">
         <input type="hidden" name="csrf_token" value="{{ setup_csrf }}" />
+        {% if require_setup_token %}
+        <div>
+          <label for="setup-token" class="block text-xs font-medium text-ink-secondary">Setup token</label>
+          <input
+            id="setup-token"
+            name="setup_token"
+            type="password"
+            required
+            autocomplete="one-time-code"
+            autofocus
+            placeholder="Setup token from environment"
+            class="mt-2 block h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
+          />
+        </div>
+        {% endif %}
         <div>
           <label for="setup-username" class="block text-xs font-medium text-ink-secondary">Username</label>
           <input
@@ -48,6 +63,7 @@
             type="password"
             required
             minlength="8"
+            maxlength="256"
             autocomplete="new-password"
             placeholder="At least 8 characters"
             class="mt-2 block h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"
@@ -62,6 +78,7 @@
             type="password"
             required
             minlength="8"
+            maxlength="256"
             autocomplete="new-password"
             placeholder="Re-enter password"
             class="mt-2 block h-9 w-full rounded-lg border border-hairline bg-paper px-3 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:bg-sheet focus:outline-none"

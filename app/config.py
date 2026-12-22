@@ -24,6 +24,8 @@ class Settings:
     cookie_secure: bool
     seed_demo: bool
     session_max_age: int
+    setup_token: str = ""
+    allowed_hosts: tuple[str, ...] = ()
 
     @property
     def has_env_admin_password(self) -> bool:
@@ -32,6 +34,15 @@ class Settings:
     @property
     def has_explicit_secret_key(self) -> bool:
         return self.secret_key.strip() not in PLACEHOLDER_SECRET_KEYS
+
+    @property
+    def has_setup_token(self) -> bool:
+        return bool(self.setup_token.strip())
+
+
+def _parse_allowed_hosts(raw: str) -> tuple[str, ...]:
+    hosts = [item.strip() for item in (raw or "").split(",") if item.strip()]
+    return tuple(hosts)
 
 
 def load_settings() -> Settings:
@@ -47,4 +58,6 @@ def load_settings() -> Settings:
         cookie_secure=os.getenv("COOKIE_SECURE", "false").strip().lower() in ("1", "true", "yes"),
         seed_demo=os.getenv("SEED_DEMO", "false").strip().lower() in ("1", "true", "yes"),
         session_max_age=int(os.getenv("SESSION_MAX_AGE", str(60 * 60 * 24 * 7))),
+        setup_token=os.getenv("SETUP_TOKEN", "").strip(),
+        allowed_hosts=_parse_allowed_hosts(os.getenv("ALLOWED_HOSTS", "")),
     )

@@ -2,20 +2,40 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import hashlib
+import logging
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import Settings, load_settings
-from app.database import get_db, get_or_create_session_secret, init_db
+from app.database import get_admin_account, get_db, get_or_create_session_secret, init_db
 from app.models import PROJECT_STATUSES, format_date_short, format_timestamp
 from app.routes import admin, portal
 from app.seed import seed_demo_data
 
 BASE_DIR = Path(__file__).resolve().parent
+logger = logging.getLogger("briefline.startup")
+
+ADMIN_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "font-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "object-src 'none'; "
+        "form-action 'self'"
+    ),
+}
 
 
 def _compute_asset_version() -> str:
@@ -33,11 +53,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         init_db(cfg.database_path)
-        if cfg.has_explicit_secret_key:
-            _app.state.signing_secret = cfg.secret_key
-        else:
-            with get_db(cfg.database_path) as conn:
+        with get_db(cfg.database_path) as conn:
+            if cfg.has_explicit_secret_key:
+                _app.state.signing_secret = cfg.secret_key
+            else:
                 _app.state.signing_secret = get_or_create_session_secret(conn)
+                logger.warning(
+                    "SECRET_KEY is not set; using auto-generated secret stored in SQLite. "
+                    "Set an external SECRET_KEY in .env for production deployments."
+                )
+            if not cfg.has_env_admin_password and get_admin_account(conn) is None and not cfg.has_setup_token:
+                logger.warning(
+                    "First-run setup is open at /admin/setup without a SETUP_TOKEN. "
+                    "Complete setup immediately or set ADMIN_PASSWORD / SETUP_TOKEN before exposing publicly."
+                )
         if cfg.seed_demo:
             seed_demo_data(cfg.database_path)
         yield
@@ -49,6 +78,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=None,
         lifespan=lifespan,
     )
+
+    if cfg.allowed_hosts:
+        application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
+
+    @application.middleware("http")
+    async def apply_default_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        if "x-frame-options" not in response.headers:
+            for header, value in ADMIN_SECURITY_HEADERS.items():
+                response.headers.setdefault(header, value)
+        return response
 
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["format_ts"] = format_timestamp

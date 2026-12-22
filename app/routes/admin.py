@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import logging
+import secrets
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.auth import (
+    MAX_PASSWORD_LENGTH,
     clear_session_cookie,
     clear_setup_csrf_cookie,
     create_session_cookie,
@@ -35,6 +37,7 @@ from app.database import (
     get_admin_account,
     get_db,
     get_project,
+    get_session_version,
     get_workspace_settings,
     list_deliverables,
     list_milestones,
@@ -98,19 +101,20 @@ def _needs_initial_setup(request: Request) -> bool:
         return get_admin_account(conn) is None
 
 
-def _active_admin_username(request: Request) -> str | None:
+def _active_admin_state(request: Request) -> tuple[str | None, int]:
     settings = request.app.state.settings
     with get_db(settings.database_path) as conn:
         account = get_admin_account(conn)
+        session_version = get_session_version(conn)
     if account:
-        return account["username"]
+        return account["username"], session_version
     if settings.has_env_admin_password:
-        return settings.admin_username
-    return None
+        return settings.admin_username, session_version
+    return None, session_version
 
 
 def _require_admin(request: Request) -> dict | None:
-    expected_user = _active_admin_username(request)
+    expected_user, session_version = _active_admin_state(request)
     if not expected_user:
         return None
     return get_admin_session(
@@ -118,6 +122,7 @@ def _require_admin(request: Request) -> dict | None:
         request.app.state.settings,
         expected_username=expected_user,
         secret_key=_signing_secret(request),
+        expected_session_version=session_version,
     )
 
 
@@ -151,9 +156,7 @@ async def setup_page(request: Request):
         target = "/admin" if _require_admin(request) else "/admin/login"
         return RedirectResponse(url=target, status_code=303)
     settings = request.app.state.settings
-    import secrets as _secrets
-
-    setup_csrf = _secrets.token_urlsafe(24)
+    setup_csrf = secrets.token_urlsafe(24)
     resp = request.app.state.templates.TemplateResponse(
         request=request,
         name="setup.html",
@@ -164,6 +167,7 @@ async def setup_page(request: Request):
             "agency_contact": "" if settings.agency_contact == "contact@example.com" else settings.agency_contact,
             "whatsapp_number": settings.whatsapp_number,
             "setup_csrf": setup_csrf,
+            "require_setup_token": settings.has_setup_token,
         },
     )
     create_setup_csrf_cookie(resp, settings, _signing_secret(request), token=setup_csrf)
@@ -178,6 +182,7 @@ async def setup_submit(
     confirm_password: str = Form(...),
     agency_contact: str = Form(""),
     whatsapp_number: str = Form(""),
+    setup_token: str = Form(""),
     csrf_token: str = Form(""),
 ):
     if not _needs_initial_setup(request):
@@ -191,11 +196,32 @@ async def setup_submit(
     clean_contact = agency_contact.strip()
     clean_whatsapp = whatsapp_number.strip()
 
+    if settings.has_setup_token:
+        provided = setup_token.strip().encode("utf-8")
+        expected = settings.setup_token.strip().encode("utf-8")
+        if not provided or not secrets.compare_digest(provided, expected):
+            return request.app.state.templates.TemplateResponse(
+                request=request,
+                name="setup.html",
+                context={
+                    "agency_name": settings.agency_name,
+                    "error": "Invalid setup token.",
+                    "username": clean_username,
+                    "agency_contact": clean_contact,
+                    "whatsapp_number": clean_whatsapp,
+                    "setup_csrf": csrf_token,
+                    "require_setup_token": True,
+                },
+                status_code=403,
+            )
+
     error = ""
     if len(clean_username) < 2 or len(clean_username) > 64 or any(ch.isspace() for ch in clean_username):
         error = "Username must be 2 to 64 characters with no spaces."
     elif len(password) < 8:
         error = "Password must be at least 8 characters."
+    elif len(password.encode("utf-8")) > MAX_PASSWORD_LENGTH:
+        error = f"Password must be at most {MAX_PASSWORD_LENGTH} characters."
     elif password != confirm_password:
         error = "Passwords do not match."
 
@@ -210,6 +236,7 @@ async def setup_submit(
                 "agency_contact": clean_contact,
                 "whatsapp_number": clean_whatsapp,
                 "setup_csrf": csrf_token,
+                "require_setup_token": settings.has_setup_token,
             },
             status_code=400,
         )
@@ -224,12 +251,19 @@ async def setup_submit(
             agency_contact=clean_contact,
             whatsapp_number=clean_whatsapp,
         )
+        session_version = get_session_version(conn)
     if not created:
         raise HTTPException(status_code=403, detail="Initial setup is already complete.")
 
     resp = RedirectResponse(url="/admin", status_code=303)
     clear_setup_csrf_cookie(resp)
-    create_session_cookie(resp, clean_username, settings, secret_key=secret)
+    create_session_cookie(
+        resp,
+        clean_username,
+        settings,
+        secret_key=secret,
+        session_version=session_version,
+    )
     return resp
 
 
@@ -313,8 +347,15 @@ async def login_submit(
 
     with get_db(settings.database_path) as conn:
         clear_failed_logins(conn, client_ip, clean_username)
+        session_version = get_session_version(conn)
     resp = RedirectResponse(url="/admin", status_code=303)
-    create_session_cookie(resp, authed_user, settings, secret_key=_signing_secret(request))
+    create_session_cookie(
+        resp,
+        authed_user,
+        settings,
+        secret_key=_signing_secret(request),
+        session_version=session_version,
+    )
     return resp
 
 
@@ -474,6 +515,11 @@ async def update_account_route(
                 {"ok": False, "error": "New password must be at least 8 characters."},
                 status_code=400,
             )
+        if len(new_password.encode("utf-8")) > MAX_PASSWORD_LENGTH:
+            return JSONResponse(
+                {"ok": False, "error": f"New password must be at most {MAX_PASSWORD_LENGTH} characters."},
+                status_code=400,
+            )
         if new_password != confirm_password:
             return JSONResponse(
                 {"ok": False, "error": "New passwords do not match."},
@@ -486,7 +532,7 @@ async def update_account_route(
         next_hash = hash_password(current_password)
 
     with get_db(settings.database_path) as conn:
-        update_admin_account(conn, clean_username, next_hash)
+        new_session_version = update_admin_account(conn, clean_username, next_hash)
 
     resp = JSONResponse({"ok": True, "username": clean_username})
     create_session_cookie(
@@ -495,6 +541,7 @@ async def update_account_route(
         settings,
         secret_key=_signing_secret(request),
         csrf_token=session["csrf"],
+        session_version=new_session_version,
     )
     return resp
 

@@ -189,6 +189,17 @@ def get_project_by_token(conn: sqlite3.Connection, token: str) -> dict | None:
     return _row_to_dict(row)
 
 
+MAX_SHORT_TEXT = 200
+MAX_LONG_TEXT = 4000
+
+
+def _validate_text_length(value: str, label: str, max_len: int) -> str:
+    cleaned = (value or "").strip()
+    if len(cleaned) > max_len:
+        raise ValueError(f"{label} must be at most {max_len} characters.")
+    return cleaned
+
+
 def create_project(
     conn: sqlite3.Connection,
     client_name: str,
@@ -198,8 +209,10 @@ def create_project(
     summary: str = "",
     link_expires_at: str | None = None,
 ) -> dict:
-    client_name = client_name.strip()
-    title = title.strip()
+    client_name = _validate_text_length(client_name, "Client name", MAX_SHORT_TEXT)
+    title = _validate_text_length(title, "Project title", MAX_SHORT_TEXT)
+    est_delivery = _validate_text_length(est_delivery, "Target delivery", MAX_SHORT_TEXT)
+    summary = _validate_text_length(summary, "Summary", MAX_LONG_TEXT)
     if not client_name or not title:
         raise ValueError("Client name and project title are required.")
 
@@ -218,8 +231,8 @@ def create_project(
             client_name,
             title,
             validate_project_status(status),
-            est_delivery.strip(),
-            summary.strip(),
+            est_delivery,
+            summary,
             token,
             expiry,
             now,
@@ -238,8 +251,10 @@ def update_project(
     est_delivery: str = "",
     summary: str = "",
 ) -> dict | None:
-    client_name = client_name.strip()
-    title = title.strip()
+    client_name = _validate_text_length(client_name, "Client name", MAX_SHORT_TEXT)
+    title = _validate_text_length(title, "Project title", MAX_SHORT_TEXT)
+    est_delivery = _validate_text_length(est_delivery, "Target delivery", MAX_SHORT_TEXT)
+    summary = _validate_text_length(summary, "Summary", MAX_LONG_TEXT)
     if not client_name or not title:
         raise ValueError("Client name and project title are required.")
 
@@ -253,8 +268,8 @@ def update_project(
             client_name,
             title,
             validate_project_status(status),
-            est_delivery.strip(),
-            summary.strip(),
+            est_delivery,
+            summary,
             utc_now_iso(),
             project_id,
         ),
@@ -329,7 +344,8 @@ def add_milestone(
     description: str = "",
     status: str = "pending",
 ) -> dict:
-    title = title.strip()
+    title = _validate_text_length(title, "Milestone title", MAX_SHORT_TEXT)
+    description = _validate_text_length(description, "Milestone note", MAX_LONG_TEXT)
     if not title:
         raise ValueError("Milestone title is required.")
     max_pos_row = conn.execute(
@@ -345,7 +361,7 @@ def add_milestone(
         (
             project_id,
             title,
-            description.strip(),
+            description,
             validate_milestone_status(status),
             next_pos,
             utc_now_iso(),
@@ -434,7 +450,7 @@ def add_update(
     body: str,
     created_at: str | None = None,
 ) -> dict:
-    body = body.strip()
+    body = _validate_text_length(body, "Update note", MAX_LONG_TEXT)
     if not body:
         raise ValueError("Update note cannot be empty.")
     ts = created_at or utc_now_iso()
@@ -492,7 +508,7 @@ def add_deliverable(
     url: str,
     status: str = "draft",
 ) -> dict:
-    label = label.strip()
+    label = _validate_text_length(label, "Deliverable label", MAX_SHORT_TEXT)
     if not label:
         raise ValueError("Deliverable label is required.")
     clean_url = validate_http_url(url)
@@ -661,11 +677,35 @@ def create_initial_admin_account(
     return True
 
 
+def get_session_version(conn: sqlite3.Connection) -> int:
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key = 'session_version'"
+    ).fetchone()
+    if row and row["value"]:
+        try:
+            return max(1, int(row["value"]))
+        except ValueError:
+            return 1
+    return 1
+
+
+def bump_session_version(conn: sqlite3.Connection) -> int:
+    next_version = get_session_version(conn) + 1
+    conn.execute(
+        """
+        INSERT INTO settings (key, value) VALUES ('session_version', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """,
+        (str(next_version),),
+    )
+    return next_version
+
+
 def update_admin_account(
     conn: sqlite3.Connection,
     username: str,
     password_hash: str,
-) -> None:
+) -> int:
     for key, val in (
         ("admin_username", username),
         ("admin_password_hash", password_hash),
@@ -677,6 +717,7 @@ def update_admin_account(
             """,
             (key, val),
         )
+    return bump_session_version(conn)
 
 
 def check_login_rate_limit(

@@ -319,3 +319,193 @@ def test_login_rate_limiting_blocks_brute_force_and_persists_across_restarts(
         )
         assert still_blocked.status_code == 429
         assert int(still_blocked.headers.get("retry-after", "0")) > 0
+
+
+def test_password_change_revokes_other_active_sessions(tmp_path):
+    from app.main import create_app
+    from tests.conftest import extract_csrf
+
+    cfg = Settings(
+        agency_name="Briefline",
+        agency_contact="contact@example.com",
+        whatsapp_number="",
+        admin_username="owner",
+        admin_password="initial-password-123",
+        secret_key="test-secret-key-revocation",
+        app_base_url="http://testserver",
+        database_path=str(tmp_path / "revoke.db"),
+        cookie_secure=False,
+        seed_demo=False,
+        session_max_age=3600,
+    )
+    app = create_app(cfg)
+    with TestClient(app) as browser_a, TestClient(app) as browser_b:
+        # Both browsers log in as the same admin user
+        for tc in (browser_a, browser_b):
+            r = tc.post(
+                "/admin/login",
+                data={"username": "owner", "password": "initial-password-123"},
+                follow_redirects=False,
+            )
+            assert r.status_code == 303
+
+        dash_a = browser_a.get("/admin")
+        assert dash_a.status_code == 200
+        assert browser_b.get("/admin").status_code == 200
+        csrf_a = extract_csrf(dash_a.text)
+
+        # Browser A changes password while keeping the exact same username
+        changed = browser_a.post(
+            "/admin/account",
+            data={
+                "username": "owner",
+                "current_password": "initial-password-123",
+                "new_password": "rotated-password-456",
+                "confirm_password": "rotated-password-456",
+                "csrf_token": csrf_a,
+            },
+            headers={"X-CSRF-Token": csrf_a},
+        )
+        assert changed.status_code == 200
+        assert changed.json()["ok"] is True
+
+        # Browser A remains logged in via reissued session cookie
+        assert browser_a.get("/admin").status_code == 200
+
+        # Browser B's older session is immediately revoked
+        revoked = browser_b.get("/admin", follow_redirects=False)
+        assert revoked.status_code == 303
+        assert revoked.headers["location"] == "/admin/login"
+
+
+def test_setup_token_and_scheme_aware_origin_validation(tmp_path):
+    import re
+    from app.main import create_app
+
+    cfg = Settings(
+        agency_name="Briefline",
+        agency_contact="contact@example.com",
+        whatsapp_number="",
+        admin_username="admin",
+        admin_password="",
+        secret_key="test-secret-setup-token",
+        app_base_url="http://testserver",
+        database_path=str(tmp_path / "setup_tok.db"),
+        cookie_secure=False,
+        seed_demo=False,
+        session_max_age=3600,
+        setup_token="one-time-bootstrap-secret",
+    )
+    app = create_app(cfg)
+    with TestClient(app) as tc:
+        page = tc.get("/admin/setup")
+        assert page.status_code == 200
+        assert 'name="setup_token"' in page.text
+        setup_csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', page.text).group(1)
+
+        # Scheme mismatch on same host is rejected (http request with https Origin)
+        scheme_mismatch = tc.post(
+            "/admin/setup",
+            data={
+                "username": "owner",
+                "password": "strong-password-99",
+                "confirm_password": "strong-password-99",
+                "setup_token": "one-time-bootstrap-secret",
+                "csrf_token": setup_csrf,
+            },
+            headers={"Origin": "https://testserver"},
+            follow_redirects=False,
+        )
+        assert scheme_mismatch.status_code == 403
+
+        # Wrong setup token is rejected
+        wrong_tok = tc.post(
+            "/admin/setup",
+            data={
+                "username": "owner",
+                "password": "strong-password-99",
+                "confirm_password": "strong-password-99",
+                "setup_token": "wrong-token",
+                "csrf_token": setup_csrf,
+            },
+            headers={"Origin": "http://testserver"},
+            follow_redirects=False,
+        )
+        assert wrong_tok.status_code == 403
+        assert "Invalid setup token" in wrong_tok.text
+
+        # Overly long password is rejected cleanly
+        too_long = tc.post(
+            "/admin/setup",
+            data={
+                "username": "owner",
+                "password": "a" * 300,
+                "confirm_password": "a" * 300,
+                "setup_token": "one-time-bootstrap-secret",
+                "csrf_token": setup_csrf,
+            },
+            headers={"Origin": "http://testserver"},
+            follow_redirects=False,
+        )
+        assert too_long.status_code == 400
+        assert "at most 256" in too_long.text
+
+        # Matching Origin scheme + valid setup token succeeds
+        ok = tc.post(
+            "/admin/setup",
+            data={
+                "username": "owner",
+                "password": "strong-password-99",
+                "confirm_password": "strong-password-99",
+                "setup_token": "one-time-bootstrap-secret",
+                "csrf_token": setup_csrf,
+            },
+            headers={"Origin": "http://testserver"},
+            follow_redirects=False,
+        )
+        assert ok.status_code == 303
+        assert ok.headers["location"] == "/admin"
+
+
+def test_admin_security_headers_and_allowed_hosts(auth_client, tmp_path):
+    from app.main import create_app
+
+    client, _csrf = auth_client
+    for path in ("/admin", "/admin/login"):
+        resp = client.get(path, follow_redirects=False)
+        assert resp.headers.get("x-frame-options") == "DENY"
+        assert resp.headers.get("x-content-type-options") == "nosniff"
+        assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+        csp = resp.headers.get("content-security-policy") or ""
+        assert "frame-ancestors 'none'" in csp
+        assert "script-src 'self'" in csp
+
+    # Oversized login password is rejected cleanly without error
+    giant_pw = client.post(
+        "/admin/login",
+        data={"username": "admin", "password": "x" * 1000},
+        follow_redirects=False,
+    )
+    assert giant_pw.status_code == 401
+
+    # TrustedHostMiddleware rejects untrusted Host headers when ALLOWED_HOSTS is configured
+    strict_cfg = Settings(
+        agency_name="Briefline",
+        agency_contact="contact@example.com",
+        whatsapp_number="",
+        admin_username="admin",
+        admin_password="test-password-123",
+        secret_key="test-secret-hosts",
+        app_base_url="https://status.example.com",
+        database_path=str(tmp_path / "hosts.db"),
+        cookie_secure=False,
+        seed_demo=False,
+        session_max_age=3600,
+        allowed_hosts=("status.example.com",),
+    )
+    strict_app = create_app(strict_cfg)
+    with TestClient(strict_app) as tc:
+        bad_host = tc.get("/health", headers={"Host": "attacker.example"})
+        assert bad_host.status_code == 400
+        good_host = tc.get("/health", headers={"Host": "status.example.com"})
+        assert good_host.status_code == 200

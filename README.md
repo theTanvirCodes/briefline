@@ -59,7 +59,7 @@ Briefline gives each client a calm, bookmarkable status page (`/p/<token>`) show
 - **Built for WhatsApp & Email updates:** 1-click copy for both the portal URL and a short, human-readable status snippet.
 - **Fast admin workspace (`/admin`):** Live HTMX search, project cards, milestone step toggles, soft-delete **Undo** banners for milestones/updates, themed confirmation dialogs, workspace contact settings, and a built-in 2-page interactive spotlight walkthrough.
 - **Privacy & security by default:** Public `/p/<token>` routes ship with zero JavaScript, zero external fonts or CDNs, and strict HTTP headers (`Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store, private`, `X-Frame-Options: DENY`, `CSP: script-src 'none'; style-src 'self'`).
-- **Single-file SQLite (WAL mode):** No external database server required—back up your entire workspace in one command (`docker compose cp briefline:/app/data/portal.db ./portal-backup.db`).
+- **Single-file SQLite (WAL mode):** No external database server required—create a consistent live snapshot in one command using SQLite's online backup API (see [Backup & Restore](#production-checklist)).
 
 ## Quick Start (Docker Compose)
 
@@ -105,28 +105,37 @@ pytest -v
 | `AGENCY_WHATSAPP` | *(empty)* | Optional fallback WhatsApp number for client footer link |
 | `ADMIN_USERNAME` | *(set in UI)* | Optional `.env` override for headless deploys (defaults to `admin` when `ADMIN_PASSWORD` is set) |
 | `ADMIN_PASSWORD` | *(set in UI)* | Optional `.env` override; leave blank to use the browser first-run setup (`/admin/setup`) |
-| `SECRET_KEY` | *(auto-generated)* | Session signing key (auto-generated and stored in SQLite if left blank) |
+| `SETUP_TOKEN` | *(empty)* | Optional bootstrap token required to complete `/admin/setup` on fresh public instances |
+| `SECRET_KEY` | *(auto-generated)* | Session signing key (auto-generated in SQLite for local dev; **set externally in production**) |
 | `APP_BASE_URL` | *(auto-detected)* | Public base URL for shareable links (e.g. `https://status.yourdomain.tld`) |
+| `ALLOWED_HOSTS` | *(empty)* | Optional comma-separated Host allowlist (e.g. `status.yourdomain.tld`) |
 | `DATABASE_PATH` | `./data/portal.db` | SQLite file path (`/app/data/portal.db` in Docker) |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving behind HTTPS |
 | `SEED_DEMO` | `false` | Set `true` to populate sample projects on an empty database (keep `false` in production) |
+| `BIND_ADDRESS` | `127.0.0.1` | Host interface bound by `docker-compose.yml` (set `0.0.0.0` only if testing directly over LAN) |
 | `PORT` | `8000` | Host port exposed by `docker-compose.yml` |
 
 ## Production Checklist
 
 Before exposing Briefline on a public domain (behind Caddy, Nginx, or Cloudflare Tunnel):
 
-1. Complete `/admin/setup` on first visit (or set `ADMIN_PASSWORD` and `SECRET_KEY` in `.env` for headless deploys).
-2. Set `COOKIE_SECURE=true` and `APP_BASE_URL` to your HTTPS domain.
-3. Keep `SEED_DEMO=false` (the default).
-4. Add reverse-proxy rate limiting (Caddy, Nginx, or Cloudflare) in front of `/admin/login` as an extra layer alongside Briefline's built-in SQLite-backed rate limiter.
-5. Back up your SQLite database regularly (`docker compose cp briefline:/app/data/portal.db ./portal-backup.db`).
+1. **Protect first-run setup:** Either set `ADMIN_PASSWORD` in `.env` for headless deploys, set `SETUP_TOKEN` before first boot, or complete `/admin/setup` over localhost/SSH tunnel before opening public traffic.
+2. **Set an external `SECRET_KEY`:** Generate a 32-byte key (`python3 -c "import secrets; print(secrets.token_hex(32))"`) in `.env` so the signing key stays outside the SQLite database.
+3. **Lock down HTTPS & Host headers:** Set `COOKIE_SECURE=true`, `APP_BASE_URL=https://status.yourdomain.tld`, and `ALLOWED_HOSTS=status.yourdomain.tld`. Keep `BIND_ADDRESS=127.0.0.1` when your reverse proxy runs on the same host (set `FORWARDED_ALLOW_IPS` to your reverse proxy IP if running behind a separate container proxy).
+4. **Keep `SEED_DEMO=false`** (the default) and add reverse-proxy rate limiting in front of `/admin/login` alongside Briefline's built-in SQLite-backed rate limiter.
+5. **Take WAL-safe SQLite backups:** Because Briefline uses SQLite WAL mode, avoid copying only `portal.db` while running. Take a consistent live snapshot with SQLite's online backup API:
+   ```bash
+   docker compose exec briefline python3 -c "import sqlite3; src=sqlite3.connect('/app/data/portal.db'); dst=sqlite3.connect('/tmp/portal-backup.db'); src.backup(dst); dst.close(); src.close()"
+   docker compose cp briefline:/tmp/portal-backup.db ./portal-backup.db
+   docker compose exec briefline rm -f /tmp/portal-backup.db
+   ```
+   *(Treat database backups as sensitive files and store them encrypted.)*
 
 ## Tech Stack
 
 - **Backend:** Python 3.12, FastAPI, SQLite (WAL)
 - **Frontend:** Jinja2, self-hosted Tailwind CSS v4, vendored HTMX (admin only), self-hosted Instrument Sans
-- **Security:** Non-root Docker user, `scrypt` password hashing, signed `HttpOnly` session cookies (`itsdangerous`), CSRF + same-origin protection on `/admin/setup` and all admin mutations, SQLite-backed login rate limiting (persists across restarts and workers), timing-safe verification, and strict CSP
+- **Security:** Non-root Docker user, pinned dependency lockfile, `scrypt` password hashing, signed `HttpOnly` session cookies (`itsdangerous`) with automatic session revocation on password/account change, CSRF + strict scheme-aware same-origin checks on `/admin/setup`, optional `SETUP_TOKEN` & `ALLOWED_HOSTS`, SQLite-backed login rate limiting (persists across restarts and workers), and security headers + CSP on both admin and public routes
 
 ## License
 

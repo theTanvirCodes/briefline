@@ -209,3 +209,28 @@ def test_whatsapp_snippet_is_concise_and_human():
     )
     assert "—" not in snippet
 
+
+def test_wal_online_backup_captures_latest_committed_data(auth_client, test_settings, tmp_path):
+    import sqlite3
+
+    client, csrf = auth_client
+    pid = _make_project(client, csrf)
+
+    backup_path = tmp_path / "portal-backup.db"
+    src = sqlite3.connect(test_settings.database_path)
+    dst = sqlite3.connect(str(backup_path))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+    # Open standalone backup copy (no -wal/-shm sidecars) and verify latest project exists
+    check = sqlite3.connect(str(backup_path))
+    try:
+        row = check.execute("SELECT title FROM projects WHERE id = ?", (pid,)).fetchone()
+        assert row is not None
+        assert row[0] == "Storefront Redesign"
+    finally:
+        check.close()
+

@@ -172,6 +172,31 @@ def test_updates_and_deliverables_validation(auth_client, test_settings):
     assert bad_deliv.status_code == 200
     assert "http://" in bad_deliv.text
 
+    # Reject deliverable URLs with embedded credentials, control chars, or excessive length
+    cred_deliv = client.post(
+        f"/admin/projects/{pid}/deliverables",
+        data={"label": "Spoofed Link", "url": "https://trusted.example@attacker.example/doc", "status": "draft"},
+        headers={"HX-Request": "true", "X-CSRF-Token": csrf},
+    )
+    assert cred_deliv.status_code == 200
+    assert "embedded credentials" in cred_deliv.text
+
+    ctrl_deliv = client.post(
+        f"/admin/projects/{pid}/deliverables",
+        data={"label": "Ctrl Link", "url": "https://example.com/a\nb", "status": "draft"},
+        headers={"HX-Request": "true", "X-CSRF-Token": csrf},
+    )
+    assert ctrl_deliv.status_code == 200
+    assert "control characters" in ctrl_deliv.text
+
+    long_deliv = client.post(
+        f"/admin/projects/{pid}/deliverables",
+        data={"label": "Long Link", "url": "https://example.com/" + ("a" * 2100), "status": "draft"},
+        headers={"HX-Request": "true", "X-CSRF-Token": csrf},
+    )
+    assert long_deliv.status_code == 200
+    assert "at most 2048" in long_deliv.text
+
     # Accept valid HTTPS deliverable
     good_deliv = client.post(
         f"/admin/projects/{pid}/deliverables",

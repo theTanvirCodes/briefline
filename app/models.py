@@ -64,13 +64,22 @@ def validate_deliverable_status(status: str) -> str:
     return cleaned if cleaned in DELIVERABLE_STATUSES else "draft"
 
 
+MAX_URL_LENGTH = 2048
+
+
 def validate_http_url(raw_url: str) -> str:
     url = (raw_url or "").strip()
     if not url:
         raise ValueError("URL is required.")
+    if len(url) > MAX_URL_LENGTH:
+        raise ValueError(f"URL must be at most {MAX_URL_LENGTH} characters.")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        raise ValueError("URL must not contain whitespace or control characters.")
     parsed = urlparse(url)
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
         raise ValueError("URL must start with http:// or https:// and include a valid domain.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("URL must not contain embedded credentials.")
     return url
 
 

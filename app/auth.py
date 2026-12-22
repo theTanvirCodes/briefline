@@ -11,6 +11,7 @@ from app.config import Settings
 
 SESSION_COOKIE_NAME = "pcp_admin_session"
 SETUP_CSRF_COOKIE_NAME = "pcp_setup_csrf"
+MAX_PASSWORD_LENGTH = 256
 _SETUP_CSRF_MAX_AGE = 60 * 30
 _SCRYPT_N = 16384
 _SCRYPT_R = 8
@@ -83,16 +84,33 @@ def clear_setup_csrf_cookie(response: Response) -> None:
     response.delete_cookie(key=SETUP_CSRF_COOKIE_NAME, path="/admin/setup")
 
 
+def _origin_tuple(raw_url: str) -> tuple[str, str, int] | None:
+    if not raw_url or raw_url.strip().lower() == "null":
+        return None
+    try:
+        parsed = urlparse(raw_url.strip())
+        port = parsed.port
+    except ValueError:
+        return None
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    effective_port = port if port is not None else (443 if scheme == "https" else 80)
+    return (scheme, parsed.hostname.lower(), effective_port)
+
+
 def _verify_same_origin(request: Request) -> None:
-    expected_host = request.url.netloc.lower()
+    expected = _origin_tuple(str(request.url))
+    if expected is None:
+        raise HTTPException(status_code=403, detail="Cross-origin setup request blocked.")
     origin = request.headers.get("origin")
     if origin is not None:
-        if origin == "null" or urlparse(origin).netloc.lower() != expected_host:
+        if _origin_tuple(origin) != expected:
             raise HTTPException(status_code=403, detail="Cross-origin setup request blocked.")
         return
     referer = request.headers.get("referer")
     if referer is not None:
-        if urlparse(referer).netloc.lower() != expected_host:
+        if _origin_tuple(referer) != expected:
             raise HTTPException(status_code=403, detail="Cross-origin setup request blocked.")
 
 
@@ -125,6 +143,8 @@ def verify_credentials(
     db_account: dict[str, str] | None = None,
 ) -> str | None:
     """Return authenticated username on success, or None."""
+    if not password or len(password.encode("utf-8")) > MAX_PASSWORD_LENGTH:
+        return None
     if db_account and db_account.get("username") and db_account.get("password_hash"):
         user_ok = secrets.compare_digest(
             username.encode("utf-8"),
@@ -153,10 +173,11 @@ def create_session_cookie(
     settings: Settings,
     secret_key: str | None = None,
     csrf_token: str | None = None,
+    session_version: int = 1,
 ) -> str:
     token_csrf = csrf_token or secrets.token_urlsafe(24)
     key = secret_key or settings.secret_key
-    token = _serializer(key).dumps({"u": username, "csrf": token_csrf})
+    token = _serializer(key).dumps({"u": username, "csrf": token_csrf, "v": int(session_version)})
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
@@ -178,6 +199,7 @@ def get_admin_session(
     settings: Settings,
     expected_username: str | None = None,
     secret_key: str | None = None,
+    expected_session_version: int | None = None,
 ) -> dict | None:
     cookie_val = request.cookies.get(SESSION_COOKIE_NAME)
     if not cookie_val:
@@ -195,6 +217,13 @@ def get_admin_session(
         target_user.encode("utf-8"),
     ):
         return None
+    if expected_session_version is not None:
+        try:
+            cookie_version = int(payload.get("v", 1))
+        except (TypeError, ValueError):
+            return None
+        if cookie_version != expected_session_version:
+            return None
     if not payload.get("csrf"):
         return None
     return payload
