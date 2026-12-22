@@ -2,6 +2,8 @@
 @source "../../templates";
 @source "../../models.py";
 @source "../js/admin.js";
+@source "../../../demo/demo.js";
+@source "../../../scripts/build_demo.py";
 
 @font-face {
   font-family: "Instrument Sans";

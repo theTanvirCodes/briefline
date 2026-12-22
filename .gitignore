@@ -33,6 +33,7 @@ Thumbs.db
 PROJECT_SYNC.md
 briefline-conversation.md
 briefline-public-repo-review.md
+_site/
 
 # Temporary build tools (compiled CSS is committed in app/static/css/)
 node_modules/

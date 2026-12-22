@@ -15,6 +15,12 @@
   <code>Python 3.12+</code> · <code>FastAPI</code> · <code>SQLite</code> · <code>Docker Compose</code> · <code>MIT License</code>
 </p>
 
+<p align="center">
+  <a href="https://thetanvircodes.github.io/briefline/"><strong>Try the Interactive Demo →</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#quick-start-docker-compose">Self-Host with Docker</a>
+</p>
+
 https://github.com/user-attachments/assets/9489518f-0a7d-4764-9f53-e53bc67b38b0
 
 ## Why Briefline
