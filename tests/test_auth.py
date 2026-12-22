@@ -646,3 +646,112 @@ def test_oversized_and_newline_usernames_not_stored_and_proxy_https_setup_works(
         rows = conn.execute("SELECT username FROM login_attempts").fetchall()
         assert len(rows) == 2
         assert all(r["username"] == "__invalid__" for r in rows)
+
+
+def test_demo_mode_one_click_entry_guards_and_reset(client: TestClient, tmp_path):
+    import re
+    from app.database import get_db, list_projects
+    from app.main import create_app
+    from app.seed import reset_demo_data
+    from tests.conftest import extract_csrf
+
+    # Demo login endpoint must be disabled (404) when DEMO_MODE=false
+    assert client.post("/admin/demo-login", follow_redirects=False).status_code == 404
+
+    db_path = str(tmp_path / "demo_mode.db")
+    demo_cfg = Settings(
+        agency_name="Briefline",
+        agency_contact="hello@example.com",
+        whatsapp_number="",
+        admin_username="demo",
+        admin_password="",
+        secret_key="d" * 40,
+        app_base_url="http://testserver",
+        database_path=db_path,
+        cookie_secure=False,
+        seed_demo=False,
+        session_max_age=3600,
+        demo_mode=True,
+        demo_reset_minutes=30,
+    )
+    app = create_app(demo_cfg)
+    with TestClient(app) as visitor_a, TestClient(app) as visitor_b:
+        # Unauthenticated /admin redirects to /admin/login (skips /admin/setup)
+        r = visitor_a.get("/admin", follow_redirects=False)
+        assert r.status_code == 303
+        assert r.headers["location"] == "/admin/login"
+
+        login_page = visitor_a.get("/admin/login")
+        assert login_page.status_code == 200
+        assert "Open admin demo" in login_page.text
+        assert "Preview client page" in login_page.text
+
+        # Sample client preview URL on login page works immediately
+        m_portal = re.search(r'href="([^"]+/p/[^"]+)"', login_page.text)
+        assert m_portal
+        portal_path = m_portal.group(1).replace("http://testserver", "")
+        assert visitor_a.get(portal_path).status_code == 200
+
+        # Cross-origin demo-login is blocked
+        bad_origin = visitor_a.post(
+            "/admin/demo-login",
+            headers={"Origin": "https://evil.example"},
+            follow_redirects=False,
+        )
+        assert bad_origin.status_code == 403
+
+        # 1-click demo login works for both visitors
+        for tc in (visitor_a, visitor_b):
+            ok = tc.post(
+                "/admin/demo-login",
+                headers={"Origin": "http://testserver"},
+                follow_redirects=False,
+            )
+            assert ok.status_code == 303
+            assert ok.headers["location"] == "/admin"
+
+        dash_a = visitor_a.get("/admin")
+        assert dash_a.status_code == 200
+        assert "Live demo" in dash_a.text
+        assert "Account changes are disabled in live demo mode" in dash_a.text
+        csrf_a = extract_csrf(dash_a.text)
+
+        # Account mutation is blocked server-side in demo mode
+        acct_blocked = visitor_a.post(
+            "/admin/account",
+            data={
+                "username": "hijacker",
+                "current_password": "anything",
+                "new_password": "new-password-123",
+                "confirm_password": "new-password-123",
+                "csrf_token": csrf_a,
+            },
+            headers={"X-CSRF-Token": csrf_a},
+        )
+        assert acct_blocked.status_code == 403
+        assert acct_blocked.json()["ok"] is False
+
+        # Visitor A logging out does NOT kick out concurrent Visitor B
+        visitor_a.post("/admin/logout", data={"csrf_token": csrf_a}, follow_redirects=False)
+        assert visitor_b.get("/admin").status_code == 200
+
+        # Visitor B creates a temporary project, then reset_demo_data restores 2 clean projects
+        csrf_b = extract_csrf(visitor_b.get("/admin").text)
+        visitor_b.post(
+            "/admin/projects",
+            data={
+                "client_name": "Temp Visitor Co",
+                "title": "Throwaway Test",
+                "status": "in_progress",
+                "csrf_token": csrf_b,
+            },
+            follow_redirects=False,
+        )
+        with get_db(db_path) as conn:
+            assert len(list_projects(conn, archived=False)) == 3
+
+        reset_demo_data(db_path, default_contact="hello@example.com")
+        with get_db(db_path) as conn:
+            assert len(list_projects(conn, archived=False)) == 2
+        # Active visitor session survives reset cleanly
+        assert visitor_b.get("/admin").status_code == 200

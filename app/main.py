@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import asyncio
 import hashlib
 import logging
+import secrets
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -12,10 +14,16 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import Settings, load_settings
-from app.database import get_admin_account, get_db, get_or_create_session_secret, init_db
+from app.database import (
+    get_admin_account,
+    get_db,
+    get_or_create_session_secret,
+    init_db,
+    save_workspace_settings,
+)
 from app.models import PROJECT_STATUSES, format_date_short, format_timestamp
 from app.routes import admin, portal
-from app.seed import seed_demo_data
+from app.seed import reset_demo_data, seed_demo_data
 
 BASE_DIR = Path(__file__).resolve().parent
 logger = logging.getLogger("briefline.startup")
@@ -67,19 +75,58 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "SECRET_KEY is not set; using auto-generated secret stored in SQLite. "
                     "Set an external SECRET_KEY in .env for production deployments."
                 )
-            if not cfg.has_env_admin_password and get_admin_account(conn) is None and not cfg.has_setup_token:
+            if (
+                not cfg.demo_mode
+                and not cfg.has_env_admin_password
+                and get_admin_account(conn) is None
+                and not cfg.has_setup_token
+            ):
                 logger.warning(
                     "First-run setup is open at /admin/setup without a SETUP_TOKEN. "
                     "Complete setup immediately or set ADMIN_PASSWORD / SETUP_TOKEN before exposing publicly."
                 )
+            if cfg.demo_mode:
+                save_workspace_settings(conn, setup_completed=True)
         if cfg.app_base_url.lower().startswith("https://") and not cfg.cookie_secure:
             logger.warning(
                 "APP_BASE_URL uses https:// but COOKIE_SECURE is false. "
                 "Set COOKIE_SECURE=true in production."
             )
-        if cfg.seed_demo:
+        if cfg.demo_mode:
+            _app.state.demo_credential = (
+                cfg.admin_password if cfg.has_env_admin_password else secrets.token_urlsafe(24)
+            )
             seed_demo_data(cfg.database_path)
-        yield
+        elif cfg.seed_demo:
+            seed_demo_data(cfg.database_path)
+
+        reset_task: asyncio.Task | None = None
+        if cfg.demo_mode and cfg.demo_reset_minutes > 0:
+            async def _demo_reset_loop():
+                interval = cfg.demo_reset_minutes * 60
+                while True:
+                    await asyncio.sleep(interval)
+                    try:
+                        reset_demo_data(
+                            cfg.database_path,
+                            default_contact=cfg.agency_contact,
+                            default_whatsapp=cfg.whatsapp_number,
+                        )
+                        logger.info("Reset live demo workspace data.")
+                    except Exception:
+                        logger.exception("Failed to reset live demo workspace data.")
+
+            reset_task = asyncio.create_task(_demo_reset_loop())
+
+        try:
+            yield
+        finally:
+            if reset_task is not None:
+                reset_task.cancel()
+                try:
+                    await reset_task
+                except asyncio.CancelledError:
+                    pass
 
     application = FastAPI(
         title="Briefline",
@@ -108,6 +155,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     templates.env.filters["format_date"] = format_date_short
     templates.env.globals["PROJECT_STATUSES"] = PROJECT_STATUSES
     templates.env.globals["asset_v"] = _compute_asset_version()
+    templates.env.globals["demo_mode"] = cfg.demo_mode
+    templates.env.globals["demo_reset_minutes"] = cfg.demo_reset_minutes
 
     application.state.settings = cfg
     application.state.templates = templates

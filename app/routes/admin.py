@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from app.auth import (
     MAX_PASSWORD_LENGTH,
     MAX_USERNAME_LENGTH,
+    _verify_same_origin,
     clear_session_cookie,
     clear_setup_csrf_cookie,
     create_session_cookie,
@@ -96,9 +97,12 @@ def _signing_secret(request: Request) -> str:
     return getattr(request.app.state, "signing_secret", None) or request.app.state.settings.secret_key
 
 
+DEMO_MAX_PROJECTS = 20
+
+
 def _needs_initial_setup(request: Request) -> bool:
     settings = request.app.state.settings
-    if settings.has_env_admin_password:
+    if settings.demo_mode or settings.has_env_admin_password:
         return False
     with get_db(settings.database_path) as conn:
         return get_admin_account(conn) is None
@@ -115,6 +119,10 @@ def _active_admin_state(request: Request) -> tuple[str | None, int, str]:
         return account["username"], session_version, fp
     if settings.has_env_admin_password:
         fp = credential_fingerprint(secret, settings.admin_password)
+        return settings.admin_username, session_version, fp
+    if settings.demo_mode:
+        demo_cred = getattr(request.app.state, "demo_credential", "demo")
+        fp = credential_fingerprint(secret, demo_cred)
         return settings.admin_username, session_version, fp
     return None, session_version, ""
 
@@ -282,8 +290,13 @@ async def login_page(request: Request):
     settings = request.app.state.settings
     if _require_admin(request):
         return RedirectResponse(url="/admin", status_code=303)
+    demo_portal_url = ""
     with get_db(settings.database_path) as conn:
         ws = get_workspace_settings(conn, settings.agency_name, settings.agency_contact)
+        if settings.demo_mode:
+            active_projects = list_projects(conn, archived=False)
+            if active_projects:
+                demo_portal_url = _portal_url(request, active_projects[0]["public_token"])
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="login.html",
@@ -291,8 +304,32 @@ async def login_page(request: Request):
             "agency_name": ws["agency_name"],
             "error": "",
             "username": "",
+            "demo_portal_url": demo_portal_url,
         },
     )
+
+
+@router.post("/demo-login")
+async def demo_login_submit(request: Request):
+    settings = request.app.state.settings
+    if not settings.demo_mode:
+        raise HTTPException(status_code=404, detail="Not found.")
+    _verify_same_origin(request, app_base_url=settings.app_base_url)
+
+    expected_user, session_version, expected_fp = _active_admin_state(request)
+    if not expected_user:
+        raise HTTPException(status_code=503, detail="Demo account unavailable.")
+
+    resp = RedirectResponse(url="/admin", status_code=303)
+    create_session_cookie(
+        resp,
+        expected_user,
+        settings,
+        secret_key=_signing_secret(request),
+        session_version=session_version,
+        password_fp=expected_fp,
+    )
+    return resp
 
 
 @router.post("/login")
@@ -305,6 +342,11 @@ async def login_submit(
         return RedirectResponse(url="/admin/setup", status_code=303)
 
     settings = request.app.state.settings
+    if settings.demo_mode:
+        return JSONResponse(
+            {"ok": False, "error": "Account changes are disabled in live demo mode."},
+            status_code=403,
+        )
     clean_username = username.strip()
     client_ip = request.client.host if request.client else "unknown"
     invalid_username = (
@@ -391,8 +433,9 @@ async def logout(request: Request, csrf_token: str = Form(default="")):
     session = _require_admin(request)
     if session:
         verify_csrf(request, session, csrf_token)
-        with get_db(request.app.state.settings.database_path) as conn:
-            bump_session_version(conn)
+        if not request.app.state.settings.demo_mode:
+            with get_db(request.app.state.settings.database_path) as conn:
+                bump_session_version(conn)
     resp = RedirectResponse(url="/admin/login", status_code=303)
     clear_session_cookie(resp)
     return resp
@@ -521,6 +564,11 @@ async def update_account_route(
     verify_csrf(request, session, csrf_token)
 
     settings = request.app.state.settings
+    if settings.demo_mode:
+        return JSONResponse(
+            {"ok": False, "error": "Account changes are disabled in live demo mode."},
+            status_code=403,
+        )
     clean_username = username.strip()
 
     with get_db(settings.database_path) as conn:
@@ -615,6 +663,8 @@ async def create_project_route(
     settings = request.app.state.settings
     try:
         with get_db(settings.database_path) as conn:
+            if settings.demo_mode and count_projects(conn)["total"] >= DEMO_MAX_PROJECTS:
+                raise ValueError(f"Demo mode is limited to {DEMO_MAX_PROJECTS} projects.")
             project = create_project(
                 conn,
                 client_name=client_name,
