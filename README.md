@@ -15,7 +15,11 @@
   <code>Python 3.12+</code> · <code>FastAPI</code> · <code>SQLite</code> · <code>Docker Compose</code> · <code>MIT License</code>
 </p>
 
-<!-- Capture these screenshots from your running instance and save them in docs/screenshots/ -->
+
+
+https://github.com/user-attachments/assets/9489518f-0a7d-4764-9f53-e53bc67b38b0
+
+
 <p align="center">
   <img src="docs/screenshots/hero-client-portal.png" alt="Briefline public client status portal" width="860" />
 </p>
