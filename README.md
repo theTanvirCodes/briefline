@@ -110,7 +110,7 @@ pytest -v
 | `SECRET_KEY` | *(auto-generated)* | Session signing key (auto-generated in SQLite for local dev; **set externally in production**, ≥ 32 random bytes) |
 | `APP_BASE_URL` | *(auto-detected)* | Public base URL for shareable links and HTTPS setup origin validation (e.g. `https://status.yourdomain.tld`) |
 | `ALLOWED_HOSTS` | *(empty)* | Optional comma-separated Host allowlist (`127.0.0.1` and `localhost` stay allowed for health checks) |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxy IP(s) trusted by Uvicorn `--proxy-headers` (set to your Docker gateway/proxy IP, or `*` only when bound to `127.0.0.1`) |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxy IP/CIDR trusted by Uvicorn `--proxy-headers` (must be set to your Docker gateway/subnet, e.g. `172.16.0.0/12`, behind a proxy; do not use `*`) |
 | `DATABASE_PATH` | `./data/portal.db` | SQLite file path (`/app/data/portal.db` in Docker) |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving behind HTTPS |
 | `SEED_DEMO` | `false` | Set `true` to populate sample projects on an empty database (keep `false` in production) |
@@ -123,7 +123,7 @@ Before exposing Briefline on a public domain (behind Caddy, Nginx, or Cloudflare
 
 1. **Protect first-run setup:** Either set `ADMIN_PASSWORD` in `.env` for headless deploys, set `SETUP_TOKEN` before first boot, or complete `/admin/setup` over localhost/SSH tunnel before opening public traffic.
 2. **Set an external `SECRET_KEY`:** Generate a 32-byte key (`python3 -c "import secrets; print(secrets.token_hex(32))"`) in `.env` so the signing key stays outside the SQLite database.
-3. **Lock down HTTPS, Host headers & reverse proxy trust:** Set `COOKIE_SECURE=true`, `APP_BASE_URL=https://status.yourdomain.tld`, and `ALLOWED_HOSTS=status.yourdomain.tld`. Keep `BIND_ADDRESS=127.0.0.1` when your reverse proxy runs on the same host, and configure `FORWARDED_ALLOW_IPS` (to your Docker gateway/proxy IP, or `*` only when port `8000` is bound strictly to `127.0.0.1`) so login rate limiting sees real client IPs and HTTPS proxy headers are trusted.
+3. **Lock down HTTPS, Host headers & reverse proxy trust:** Set `COOKIE_SECURE=true`, `APP_BASE_URL=https://status.yourdomain.tld`, and `ALLOWED_HOSTS=status.yourdomain.tld`. Keep `BIND_ADDRESS=127.0.0.1` when your reverse proxy runs on the same host. **Required for Docker + reverse proxy:** change `FORWARDED_ALLOW_IPS` from `127.0.0.1` to your Docker gateway IP or subnet (for example `172.16.0.0/12` — verify with `docker network inspect`), and never use `*` (which allows spoofed `X-Forwarded-For` headers to bypass login rate limiting).
 4. **Keep client tokens out of proxy logs:** Briefline disables Uvicorn access logs (`--no-access-log`) so `/p/<token>` is never written to container logs—configure your reverse proxy (Caddy/Nginx) to redact or disable access logging for `/p/*` as well.
 5. **Keep `SEED_DEMO=false`** (the default) and add reverse-proxy rate limiting in front of `/admin/login` alongside Briefline's built-in SQLite-backed rate limiter.
 6. **Take WAL-safe SQLite backups:** Because Briefline uses SQLite WAL mode, avoid copying only `portal.db` while running. Take a consistent live snapshot with SQLite's online backup API:
