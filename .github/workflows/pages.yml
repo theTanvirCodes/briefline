@@ -26,6 +26,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install dependencies & run tests
+        run: |
+          pip install --no-cache-dir -r requirements.lock pytest httpx
+          pytest -q
+
       - name: Build static demo
         run: python3 scripts/build_demo.py --output _site
 

@@ -35,8 +35,14 @@ def export_seed_payload() -> dict:
         init_db(db_path)
         seed_demo_data(db_path)
         with get_db(db_path) as conn:
+            raw_projects = list_projects(conn, archived=False)
             projects = []
-            for p in list_projects(conn, archived=False):
+            # Relative day/hour offsets so demo dates never go stale
+            delivery_offsets = [5, 9]
+            update_hour_presets = [[4, 42, 96], [9, 60]]
+            for idx, p in enumerate(raw_projects):
+                ups = list_updates(conn, p["id"])
+                hours_list = update_hour_presets[idx] if idx < len(update_hour_presets) else []
                 projects.append(
                     {
                         "id": p["id"],
@@ -44,12 +50,14 @@ def export_seed_payload() -> dict:
                         "title": p["title"],
                         "status": p["status"],
                         "est_delivery": p["est_delivery"],
+                        "est_delivery_days": delivery_offsets[idx] if idx < len(delivery_offsets) else 7,
                         "summary": p["summary"],
                         "public_token": p["public_token"],
                         "link_active": bool(p["link_active"]),
                         "link_expires_at": p["link_expires_at"] or "",
                         "archived": bool(p["archived"]),
                         "updated_at": p["updated_at"],
+                        "updated_hours_ago": hours_list[0] if hours_list else 4,
                         "milestones": [
                             {
                                 "id": m["id"],
@@ -65,9 +73,10 @@ def export_seed_payload() -> dict:
                                 "id": u["id"],
                                 "body": u["body"],
                                 "created_at": u["created_at"],
+                                "hours_ago": hours_list[u_idx] if u_idx < len(hours_list) else (u_idx + 1) * 24,
                                 "deleted": False,
                             }
-                            for u in list_updates(conn, p["id"])
+                            for u_idx, u in enumerate(ups)
                         ],
                         "deliverables": [
                             {
@@ -76,6 +85,7 @@ def export_seed_payload() -> dict:
                                 "url": d["url"],
                                 "category": d["category"],
                                 "status": d["status"],
+                                "is_sample": True,
                             }
                             for d in list_deliverables(conn, p["id"])
                         ],
@@ -88,14 +98,59 @@ def _safe_json_for_script(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
 
 
+DEMO_BASE_URL = "https://thetanvircodes.github.io/briefline"
+
+
+def _social_meta_tags(title: str, description: str, page_path: str = "") -> str:
+    page_url = f"{DEMO_BASE_URL}/{page_path}".rstrip("/") + ("/" if not page_path else "")
+    image_url = f"{DEMO_BASE_URL}/static/social-preview.png"
+    return f"""  <meta property="og:type" content="website" />
+  <meta property="og:title" content="{title}" />
+  <meta property="og:description" content="{description}" />
+  <meta property="og:url" content="{page_url}" />
+  <meta property="og:image" content="{image_url}" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{title}" />
+  <meta name="twitter:description" content="{description}" />
+  <meta name="twitter:image" content="{image_url}" />"""
+
+
+def _sample_file_modal_html() -> str:
+    return """  <!-- Sample deliverable preview dialog -->
+  <div id="sample-file-modal" data-modal aria-hidden="true" class="ui-modal fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4" role="dialog" aria-modal="true" aria-labelledby="sample-file-title">
+    <div class="ui-modal-panel w-full max-w-sm rounded-xl border border-hairline-strong bg-sheet p-5">
+      <div class="flex items-center justify-between gap-3">
+        <span data-sample-category class="inline-flex items-center rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-ink">Sample file</span>
+        <button type="button" data-close-modal class="ui-control flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-raised hover:text-ink cursor-pointer" aria-label="Close">
+          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <h2 id="sample-file-title" data-sample-label class="mt-3 text-sm font-medium text-ink">Sample deliverable</h2>
+      <p class="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+        This is a placeholder file for the interactive demo. In your own Briefline workspace, this opens your real Figma file, Google Drive folder, Notion doc, or staging link.
+      </p>
+      <div class="mt-4 flex justify-end">
+        <button type="button" data-close-modal class="ui-control h-8 rounded-lg bg-ink px-3.5 text-xs font-medium text-sheet hover:bg-ink/90 cursor-pointer">Got it</button>
+      </div>
+    </div>
+  </div>"""
+
+
 def render_index_html() -> str:
-    return """<!DOCTYPE html>
+    meta = _social_meta_tags(
+        "Briefline — Interactive Demo",
+        "Zero-login client status pages for freelancers and small agencies. Try both the client view and freelancer workspace right in your browser.",
+    )
+    return f"""<!DOCTYPE html>
 <html lang="en" class="h-full bg-paper">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Briefline — Interactive Demo</title>
   <meta name="description" content="Try Briefline live: zero-login client status pages for freelancers and small agencies." />
+{meta}
   <link rel="icon" type="image/svg+xml" href="./static/favicon.svg" />
   <link rel="stylesheet" href="./static/css/styles.css" />
 </head>
@@ -167,14 +222,14 @@ def render_index_html() -> str:
       </section>
 
       <section class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 text-xs text-ink-muted sm:px-8">
-        <span>Open-source (MIT) | Single Docker container + SQLite</span>
+        <span>Free and open source (MIT)</span>
         <a
-          href="https://github.com/theTanvirCodes/briefline#quick-start-docker-compose"
+          href="https://github.com/theTanvirCodes/briefline"
           target="_blank"
           rel="noopener noreferrer"
           class="font-medium text-ink hover:text-accent-ink"
         >
-          Self-host in 1 command ↗
+          Get it on GitHub ↗
         </a>
       </section>
     </article>
@@ -185,12 +240,18 @@ def render_index_html() -> str:
 
 
 def render_client_html(seed_json: str) -> str:
+    meta = _social_meta_tags(
+        "Client Status Page — Briefline Demo",
+        "See what your client gets: one clean, bookmarkable progress page with no login required.",
+        "client.html",
+    )
     return f"""<!DOCTYPE html>
 <html lang="en" class="h-full bg-paper">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Client Status Page — Briefline Demo</title>
+{meta}
   <link rel="icon" type="image/svg+xml" href="./static/favicon.svg" />
   <link rel="stylesheet" href="./static/css/styles.css" />
   <script>window.__BRIEFLINE_SEED__ = {seed_json};</script>
@@ -214,18 +275,25 @@ def render_client_html(seed_json: str) -> str:
     <div id="demo-toast" class="mb-4"></div>
     <div id="demo-client-root"></div>
   </div>
+{_sample_file_modal_html()}
 </body>
 </html>
 """
 
 
 def render_admin_html(seed_json: str) -> str:
+    meta = _social_meta_tags(
+        "Freelancer Workspace — Briefline Demo",
+        "Try updating milestones, posting client notes, and managing private client links right in your browser.",
+        "admin.html",
+    )
     return f"""<!DOCTYPE html>
 <html lang="en" class="h-full bg-paper">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Freelancer Workspace — Briefline Demo</title>
+{meta}
   <link rel="icon" type="image/svg+xml" href="./static/favicon.svg" />
   <link rel="stylesheet" href="./static/css/styles.css" />
   <script>window.__BRIEFLINE_SEED__ = {seed_json};</script>
@@ -246,7 +314,7 @@ def render_admin_html(seed_json: str) -> str:
           rel="noopener noreferrer"
           class="ui-control font-medium text-ink hover:text-accent-ink"
         >
-          Self-host on GitHub ↗
+          Get it on GitHub ↗
         </a>
       </div>
     </div>
@@ -260,7 +328,7 @@ def render_admin_html(seed_json: str) -> str:
       </a>
 
       <div class="hidden min-w-0 flex-1 justify-center sm:flex">
-        <div class="relative w-full max-w-sm">
+        <div id="demo-search-desktop-wrap" class="relative w-full max-w-sm">
           <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="8" />
             <path d="m21 21-4.3-4.3" />
@@ -377,6 +445,7 @@ def render_admin_html(seed_json: str) -> str:
       </div>
     </div>
   </div>
+{_sample_file_modal_html()}
 </body>
 </html>
 """
@@ -389,10 +458,13 @@ def build(output_dir: Path) -> None:
     (static_out / "css").mkdir(parents=True)
     (static_out / "js").mkdir(parents=True)
 
-    # Copy real self-hosted brand, fonts, and favicon
+    # Copy real self-hosted brand, fonts, favicon, and social preview card
     shutil.copytree(ROOT / "app" / "static" / "fonts", static_out / "fonts")
     shutil.copytree(ROOT / "app" / "static" / "brand", static_out / "brand")
     shutil.copy2(ROOT / "app" / "static" / "favicon.svg", static_out / "favicon.svg")
+    social_src = ROOT / "docs" / "social-preview.png"
+    if social_src.exists():
+        shutil.copy2(social_src, static_out / "social-preview.png")
 
     # Copy compiled Tailwind CSS with relative font paths so GitHub Pages subpaths work
     css_src = (ROOT / "app" / "static" / "css" / "styles.css").read_text(encoding="utf-8")

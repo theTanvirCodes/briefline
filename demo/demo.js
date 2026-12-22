@@ -20,8 +20,32 @@
 
   const SEED = window.__BRIEFLINE_SEED__ || { contact: "hello@example.com", whatsapp: "", projects: [] };
 
+  function formatFutureDate(daysAhead) {
+    const d = new Date(Date.now() + daysAhead * 86400 * 1000);
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${months[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  }
+
+  function isoHoursAgo(hoursAgo) {
+    return new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+
   function cloneSeed() {
-    return JSON.parse(JSON.stringify(SEED));
+    const fresh = JSON.parse(JSON.stringify(SEED));
+    for (const p of fresh.projects || []) {
+      if (typeof p.est_delivery_days === "number") {
+        p.est_delivery = formatFutureDate(p.est_delivery_days);
+      }
+      if (typeof p.updated_hours_ago === "number") {
+        p.updated_at = isoHoursAgo(p.updated_hours_ago);
+      }
+      for (const u of p.updates || []) {
+        if (typeof u.hours_ago === "number") {
+          u.created_at = isoHoursAgo(u.hours_ago);
+        }
+      }
+    }
+    return fresh;
   }
 
   function loadState() {
@@ -168,7 +192,18 @@
     const prog = computeProgress(project.milestones);
     const sm = STATUS_META[project.status] || STATUS_META.in_progress;
     const step = prog.step_label || sm.label;
-    return `Hi ${project.client_name}, update on ${project.title}: currently on ${step}. Live link: ${displayMagicUrl(project)}`;
+    return `Hi ${project.client_name}, update on ${project.title}: currently on ${step}. Live link: ${clientPageUrl(project)}`;
+  }
+
+  function openSampleFileModal(label, category) {
+    const modal = document.getElementById("sample-file-modal");
+    if (!modal) return;
+    const labelEl = modal.querySelector("[data-sample-label]");
+    const catEl = modal.querySelector("[data-sample-category]");
+    if (labelEl) labelEl.textContent = label || "Sample deliverable";
+    if (catEl) catEl.textContent = category ? `Sample file | ${category}` : "Sample file";
+    modal.classList.add("is-open");
+    modal.setAttribute("aria-hidden", "false");
   }
 
   async function copyText(text, btn) {
@@ -374,7 +409,7 @@
                    <div class="mt-4 space-y-2.5">
                      ${deliverables
                        .map(
-                         (d) => `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" class="ui-control group flex items-center justify-between gap-4 rounded-lg border border-hairline bg-paper px-4 py-3 hover:border-hairline-strong hover:bg-sheet">
+                         (d) => `<a href="${esc(d.url)}" ${d.is_sample ? `data-sample-link data-sample-label="${esc(d.label)}" data-sample-category="${esc(d.category)}"` : `target="_blank" rel="noopener noreferrer"`} class="ui-control group flex items-center justify-between gap-4 rounded-lg border border-hairline bg-paper px-4 py-3 hover:border-hairline-strong hover:bg-sheet">
                            <div class="min-w-0 flex-1">
                              <div class="flex flex-wrap items-center gap-2">
                                <span class="text-sm font-medium text-ink group-hover:text-accent-ink">${esc(d.label)}</span>
@@ -441,6 +476,15 @@
     }
 
     root.addEventListener("click", (e) => {
+      const sampleLink = e.target.closest("[data-sample-link]");
+      if (sampleLink) {
+        e.preventDefault();
+        openSampleFileModal(
+          sampleLink.getAttribute("data-sample-label"),
+          sampleLink.getAttribute("data-sample-category")
+        );
+        return;
+      }
       const btn = e.target.closest("[data-select-project]");
       if (!btn) return;
       const id = btn.getAttribute("data-select-project");
@@ -448,6 +492,26 @@
       url.searchParams.set("project", id);
       window.history.replaceState({}, "", url);
       render();
+    });
+
+    document.addEventListener("click", (e) => {
+      if (e.target.closest("[data-close-modal]") || e.target.id === "sample-file-modal") {
+        const modal = document.getElementById("sample-file-modal");
+        if (modal) {
+          modal.classList.remove("is-open");
+          modal.setAttribute("aria-hidden", "true");
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        const modal = document.getElementById("sample-file-modal");
+        if (modal) {
+          modal.classList.remove("is-open");
+          modal.setAttribute("aria-hidden", "true");
+        }
+      }
     });
 
     document.querySelectorAll("[data-reset-demo]").forEach((btn) => {
@@ -469,6 +533,7 @@
   function initAdminPage() {
     const appRoot = document.getElementById("demo-admin-root");
     const subheaderRoot = document.getElementById("demo-subheader");
+    const searchDesktopWrap = document.getElementById("demo-search-desktop-wrap");
     const searchDesktop = document.getElementById("demo-search-desktop");
     const searchMobileWrap = document.getElementById("demo-search-mobile-wrap");
     const searchMobile = document.getElementById("demo-search-mobile");
@@ -540,7 +605,7 @@
     }
 
     function renderDashboard() {
-      if (searchDesktop) searchDesktop.parentElement.classList.remove("invisible");
+      if (searchDesktopWrap) searchDesktopWrap.classList.remove("hidden");
       if (searchMobileWrap) searchMobileWrap.classList.remove("hidden");
 
       const activeCount = state.projects.filter((p) => !p.archived).length;
@@ -649,7 +714,7 @@
     }
 
     function renderProject(project) {
-      if (searchDesktop) searchDesktop.parentElement.classList.add("invisible");
+      if (searchDesktopWrap) searchDesktopWrap.classList.add("hidden");
       if (searchMobileWrap) searchMobileWrap.classList.add("hidden");
 
       const sm = STATUS_META[project.status] || STATUS_META.in_progress;
@@ -945,7 +1010,7 @@
                          .map(
                            (d) => `<li class="ui-row flex items-center justify-between gap-3 px-5 py-3 hover:bg-paper/60">
                              <div class="min-w-0 flex-1">
-                               <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" class="block truncate text-sm font-medium text-ink hover:text-accent-ink">${esc(d.label)}</a>
+                               <a href="${esc(d.url)}" ${d.is_sample ? `data-sample-link data-sample-label="${esc(d.label)}" data-sample-category="${esc(d.category)}"` : `target="_blank" rel="noopener noreferrer"`} class="block truncate text-sm font-medium text-ink hover:text-accent-ink">${esc(d.label)}</a>
                                <div class="mt-0.5 text-xs text-ink-muted">${esc(d.category)}</div>
                              </div>
                              <div class="flex shrink-0 items-center gap-1.5">
@@ -997,6 +1062,16 @@
 
     // Event delegation across subheader + app root
     document.addEventListener("click", (e) => {
+      const sampleLink = e.target.closest("[data-sample-link]");
+      if (sampleLink) {
+        e.preventDefault();
+        openSampleFileModal(
+          sampleLink.getAttribute("data-sample-label"),
+          sampleLink.getAttribute("data-sample-category")
+        );
+        return;
+      }
+
       const copyBtn = e.target.closest("[data-copy-text]");
       if (copyBtn) {
         copyText(copyBtn.getAttribute("data-copy-text"), copyBtn);
@@ -1009,7 +1084,11 @@
         return;
       }
 
-      if (e.target.closest("[data-close-modal]") || e.target.closest("[data-confirm-cancel]")) {
+      if (
+        e.target.closest("[data-close-modal]") ||
+        e.target.closest("[data-confirm-cancel]") ||
+        (e.target.hasAttribute && e.target.hasAttribute("data-modal"))
+      ) {
         document.querySelectorAll("[data-modal].is-open").forEach((m) => closeModal(m.id));
         confirmCallback = null;
         return;
@@ -1328,6 +1407,7 @@
           url: urlCheck.url,
           category: inferCategory(urlCheck.url),
           status: String(fd.get("status") || "draft"),
+          is_sample: false,
         });
         project.updated_at = nowIso();
         commit();
@@ -1340,6 +1420,9 @@
         searchQuery = input.value;
         if (searchDesktop && input !== searchDesktop) searchDesktop.value = searchQuery;
         if (searchMobile && input !== searchMobile) searchMobile.value = searchQuery;
+        if (currentProjectId() !== null) {
+          window.history.replaceState({}, "", "#dashboard");
+        }
         renderDashboard();
       });
     });
