@@ -488,7 +488,7 @@ def test_admin_security_headers_and_allowed_hosts(auth_client, tmp_path):
     )
     assert giant_pw.status_code == 401
 
-    # TrustedHostMiddleware rejects untrusted Host headers when ALLOWED_HOSTS is configured
+    # TrustedHostMiddleware rejects untrusted Host headers while keeping localhost/127.0.0.1 for health checks
     strict_cfg = Settings(
         agency_name="Briefline",
         agency_contact="contact@example.com",
@@ -509,3 +509,140 @@ def test_admin_security_headers_and_allowed_hosts(auth_client, tmp_path):
         assert bad_host.status_code == 400
         good_host = tc.get("/health", headers={"Host": "status.example.com"})
         assert good_host.status_code == 200
+        health_local = tc.get("/health", headers={"Host": "127.0.0.1:8000"})
+        assert health_local.status_code == 200
+
+        # Admin pages set Cache-Control: no-store, private while static files remain cacheable
+        login_resp = tc.get("/admin/login", headers={"Host": "status.example.com"})
+        assert "no-store" in (login_resp.headers.get("cache-control") or "")
+        css_resp = tc.get("/static/css/styles.css", headers={"Host": "status.example.com"})
+        assert css_resp.status_code == 200
+        assert "no-store" not in (css_resp.headers.get("cache-control") or "")
+
+
+def test_logout_and_env_password_rotation_invalidate_copied_cookies(tmp_path):
+    from app.main import create_app
+    from tests.conftest import extract_csrf
+
+    db_path = str(tmp_path / "env_rotate.db")
+    cfg1 = Settings(
+        agency_name="Briefline",
+        agency_contact="contact@example.com",
+        whatsapp_number="",
+        admin_username="admin",
+        admin_password="env-password-one",
+        secret_key="a" * 40,
+        app_base_url="http://testserver",
+        database_path=db_path,
+        cookie_secure=False,
+        seed_demo=False,
+        session_max_age=3600,
+    )
+    app1 = create_app(cfg1)
+    with TestClient(app1) as browser_a, TestClient(app1) as browser_b:
+        r = browser_a.post(
+            "/admin/login",
+            data={"username": "admin", "password": "env-password-one"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        copied_cookie = browser_a.cookies.get(SESSION_COOKIE_NAME)
+        assert copied_cookie
+
+        # Browser B uses a copy of the exact same session cookie
+        browser_b.cookies.set(SESSION_COOKIE_NAME, copied_cookie)
+        assert browser_b.get("/admin").status_code == 200
+
+        # Browser A logs out -> bumps session_version so copied cookie stops working immediately
+        csrf_a = extract_csrf(browser_a.get("/admin").text)
+        browser_a.post("/admin/logout", data={"csrf_token": csrf_a}, follow_redirects=False)
+        revoked = browser_b.get("/admin", follow_redirects=False)
+        assert revoked.status_code == 303
+        assert revoked.headers["location"] == "/admin/login"
+
+        # Log in again, then restart app with a changed ADMIN_PASSWORD in .env
+        browser_a.post(
+            "/admin/login",
+            data={"username": "admin", "password": "env-password-one"},
+            follow_redirects=False,
+        )
+        fresh_cookie = browser_a.cookies.get(SESSION_COOKIE_NAME)
+        assert browser_a.get("/admin").status_code == 200
+
+    cfg2 = Settings(
+        agency_name="Briefline",
+        agency_contact="contact@example.com",
+        whatsapp_number="",
+        admin_username="admin",
+        admin_password="env-password-two",
+        secret_key="a" * 40,
+        app_base_url="http://testserver",
+        database_path=db_path,
+        cookie_secure=False,
+        seed_demo=False,
+        session_max_age=3600,
+    )
+    app2 = create_app(cfg2)
+    with TestClient(app2) as restarted:
+        restarted.cookies.set(SESSION_COOKIE_NAME, fresh_cookie)
+        stale = restarted.get("/admin", follow_redirects=False)
+        assert stale.status_code == 303
+        assert stale.headers["location"] == "/admin/login"
+
+
+def test_oversized_and_newline_usernames_not_stored_and_proxy_https_setup_works(tmp_path):
+    import re
+    from app.database import get_db
+    from app.main import create_app
+
+    db_path = str(tmp_path / "proxy_and_user.db")
+    cfg = Settings(
+        agency_name="Briefline",
+        agency_contact="contact@example.com",
+        whatsapp_number="",
+        admin_username="admin",
+        admin_password="",
+        secret_key="b" * 40,
+        app_base_url="https://status.example.com",
+        database_path=db_path,
+        cookie_secure=False,
+        seed_demo=False,
+        session_max_age=3600,
+    )
+    app = create_app(cfg)
+    with TestClient(app) as tc:
+        # Setup over HTTP behind an HTTPS proxy succeeds when Origin matches APP_BASE_URL
+        setup_page = tc.get("/admin/setup")
+        setup_csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', setup_page.text).group(1)
+        ok = tc.post(
+            "/admin/setup",
+            data={
+                "username": "owner",
+                "password": "strong-password-99",
+                "confirm_password": "strong-password-99",
+                "csrf_token": setup_csrf,
+            },
+            headers={"Origin": "https://status.example.com"},
+            follow_redirects=False,
+        )
+        assert ok.status_code == 303
+
+        # Oversized & newline-injected usernames are rejected cleanly and never persisted verbatim
+        huge_user = "a" * 50000
+        bad1 = tc.post(
+            "/admin/login",
+            data={"username": huge_user, "password": "wrong"},
+            follow_redirects=False,
+        )
+        assert bad1.status_code == 401
+        bad2 = tc.post(
+            "/admin/login",
+            data={"username": "admin\nFAKE LOG LINE", "password": "wrong"},
+            follow_redirects=False,
+        )
+        assert bad2.status_code == 401
+
+    with get_db(db_path) as conn:
+        rows = conn.execute("SELECT username FROM login_attempts").fetchall()
+        assert len(rows) == 2
+        assert all(r["username"] == "__invalid__" for r in rows)

@@ -36,7 +36,7 @@ def seed_demo_data(db_path: str) -> bool:
         add_milestone(conn, p1["id"], "Launch", "Connect live domain and hand over admin guide.", "pending")
 
         add_deliverable(conn, p1["id"], "Homepage and catalog layouts", "https://www.figma.com/file/wholesale-catalog-layouts", "final")
-        add_deliverable(conn, p1["id"], "Staging build", "https://wholesale-catalog-staging.vercel.app", "draft")
+        add_deliverable(conn, p1["id"], "Staging build", "https://wholesale-catalog-staging.example.com", "draft")
         add_deliverable(conn, p1["id"], "Product photos and price sheet", "https://drive.google.com/drive/folders/wholesale-assets", "final")
 
         add_update(conn, p1["id"], "Confirmed wholesale order fields and cafe account tiers.", ts(96))
@@ -57,7 +57,7 @@ def seed_demo_data(db_path: str) -> bool:
         add_milestone(conn, p2["id"], "Go live", "Publish on clinic domain.", "pending")
 
         add_deliverable(conn, p2["id"], "Page outline and intake questions", "https://www.notion.so/clinic-site-outline", "final")
-        add_deliverable(conn, p2["id"], "Staging booking form", "https://clinic-booking-staging.vercel.app", "draft")
+        add_deliverable(conn, p2["id"], "Staging booking form", "https://clinic-booking-staging.example.com", "draft")
 
         add_update(conn, p2["id"], "Received updated clinic hours and insurance list from reception.", ts(60))
         add_update(conn, p2["id"], "Appointment form is up on staging. Testing email notifications next.", ts(9))

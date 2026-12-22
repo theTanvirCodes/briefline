@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 from urllib.parse import urlparse
 
@@ -11,6 +12,7 @@ from app.config import Settings
 
 SESSION_COOKIE_NAME = "pcp_admin_session"
 SETUP_CSRF_COOKIE_NAME = "pcp_setup_csrf"
+MAX_USERNAME_LENGTH = 64
 MAX_PASSWORD_LENGTH = 256
 _SETUP_CSRF_MAX_AGE = 60 * 30
 _SCRYPT_N = 16384
@@ -99,18 +101,25 @@ def _origin_tuple(raw_url: str) -> tuple[str, str, int] | None:
     return (scheme, parsed.hostname.lower(), effective_port)
 
 
-def _verify_same_origin(request: Request) -> None:
-    expected = _origin_tuple(str(request.url))
-    if expected is None:
+def _verify_same_origin(request: Request, app_base_url: str = "") -> None:
+    allowed_origins: set[tuple[str, str, int]] = set()
+    req_origin = _origin_tuple(str(request.url))
+    if req_origin is not None:
+        allowed_origins.add(req_origin)
+    if app_base_url:
+        cfg_origin = _origin_tuple(app_base_url)
+        if cfg_origin is not None:
+            allowed_origins.add(cfg_origin)
+    if not allowed_origins:
         raise HTTPException(status_code=403, detail="Cross-origin setup request blocked.")
     origin = request.headers.get("origin")
     if origin is not None:
-        if _origin_tuple(origin) != expected:
+        if _origin_tuple(origin) not in allowed_origins:
             raise HTTPException(status_code=403, detail="Cross-origin setup request blocked.")
         return
     referer = request.headers.get("referer")
     if referer is not None:
-        if _origin_tuple(referer) != expected:
+        if _origin_tuple(referer) not in allowed_origins:
             raise HTTPException(status_code=403, detail="Cross-origin setup request blocked.")
 
 
@@ -118,8 +127,9 @@ def verify_setup_csrf(
     request: Request,
     form_csrf: str,
     secret_key: str,
+    app_base_url: str = "",
 ) -> None:
-    _verify_same_origin(request)
+    _verify_same_origin(request, app_base_url=app_base_url)
     cookie_val = request.cookies.get(SETUP_CSRF_COOKIE_NAME)
     if not cookie_val or not form_csrf:
         raise HTTPException(status_code=403, detail="Invalid or missing setup CSRF token.")
@@ -167,6 +177,15 @@ def verify_credentials(
     return None
 
 
+def credential_fingerprint(secret_key: str, active_credential: str) -> str:
+    """Return a keyed short digest of the active credential so password changes revoke sessions."""
+    return hmac.new(
+        secret_key.encode("utf-8"),
+        active_credential.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:16]
+
+
 def create_session_cookie(
     response: Response,
     username: str,
@@ -174,10 +193,14 @@ def create_session_cookie(
     secret_key: str | None = None,
     csrf_token: str | None = None,
     session_version: int = 1,
+    password_fp: str = "",
 ) -> str:
     token_csrf = csrf_token or secrets.token_urlsafe(24)
     key = secret_key or settings.secret_key
-    token = _serializer(key).dumps({"u": username, "csrf": token_csrf, "v": int(session_version)})
+    payload = {"u": username, "csrf": token_csrf, "v": int(session_version)}
+    if password_fp:
+        payload["pf"] = password_fp
+    token = _serializer(key).dumps(payload)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
@@ -200,6 +223,7 @@ def get_admin_session(
     expected_username: str | None = None,
     secret_key: str | None = None,
     expected_session_version: int | None = None,
+    expected_password_fp: str | None = None,
 ) -> dict | None:
     cookie_val = request.cookies.get(SESSION_COOKIE_NAME)
     if not cookie_val:
@@ -223,6 +247,12 @@ def get_admin_session(
         except (TypeError, ValueError):
             return None
         if cookie_version != expected_session_version:
+            return None
+    if expected_password_fp:
+        cookie_fp = str(payload.get("pf", ""))
+        if not cookie_fp or not secrets.compare_digest(
+            cookie_fp.encode("utf-8"), expected_password_fp.encode("utf-8")
+        ):
             return None
     if not payload.get("csrf"):
         return None

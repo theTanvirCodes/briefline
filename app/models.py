@@ -83,21 +83,30 @@ def validate_http_url(raw_url: str) -> str:
     return url
 
 
+def _matches_domain(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f".{domain}")
+
+
 def infer_deliverable_category(url: str) -> str:
-    host = (urlparse(url).netloc or "").lower()
-    if "figma.com" in host:
+    host = (urlparse(url).hostname or "").lower()
+    if _matches_domain(host, "figma.com"):
         return "Figma"
-    if "drive.google.com" in host or "docs.google.com" in host:
+    if _matches_domain(host, "drive.google.com") or _matches_domain(host, "docs.google.com"):
         return "Google Drive"
-    if "github.com" in host or "gitlab.com" in host:
+    if _matches_domain(host, "github.com") or _matches_domain(host, "gitlab.com"):
         return "GitHub"
-    if "loom.com" in host:
+    if _matches_domain(host, "loom.com"):
         return "Loom"
-    if "notion.so" in host or "notion.site" in host:
+    if _matches_domain(host, "notion.so") or _matches_domain(host, "notion.site"):
         return "Notion"
-    if "vercel.app" in host or "netlify.app" in host or "staging" in host or "preview" in host:
+    if (
+        _matches_domain(host, "vercel.app")
+        or _matches_domain(host, "netlify.app")
+        or "staging" in host
+        or "preview" in host
+    ):
         return "Live Preview"
-    if "dropbox.com" in host:
+    if _matches_domain(host, "dropbox.com"):
         return "Dropbox"
     return "External Link"
 
@@ -121,7 +130,7 @@ def is_link_expired(expires_at: str | None, now: datetime | None = None) -> bool
                 dt = dt.replace(tzinfo=timezone.utc)
         return current > dt
     except ValueError:
-        return False
+        return True
 
 
 def validate_expiry_date(raw_date: str | None) -> str | None:

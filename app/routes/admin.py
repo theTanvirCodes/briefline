@@ -8,10 +8,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.auth import (
     MAX_PASSWORD_LENGTH,
+    MAX_USERNAME_LENGTH,
     clear_session_cookie,
     clear_setup_csrf_cookie,
     create_session_cookie,
     create_setup_csrf_cookie,
+    credential_fingerprint,
     get_admin_session,
     hash_password,
     verify_credentials,
@@ -25,6 +27,7 @@ from app.database import (
     add_milestone,
     add_update,
     archive_project,
+    bump_session_version,
     check_login_rate_limit,
     clear_failed_logins,
     count_projects,
@@ -101,20 +104,23 @@ def _needs_initial_setup(request: Request) -> bool:
         return get_admin_account(conn) is None
 
 
-def _active_admin_state(request: Request) -> tuple[str | None, int]:
+def _active_admin_state(request: Request) -> tuple[str | None, int, str]:
     settings = request.app.state.settings
+    secret = _signing_secret(request)
     with get_db(settings.database_path) as conn:
         account = get_admin_account(conn)
         session_version = get_session_version(conn)
     if account:
-        return account["username"], session_version
+        fp = credential_fingerprint(secret, account["password_hash"])
+        return account["username"], session_version, fp
     if settings.has_env_admin_password:
-        return settings.admin_username, session_version
-    return None, session_version
+        fp = credential_fingerprint(secret, settings.admin_password)
+        return settings.admin_username, session_version, fp
+    return None, session_version, ""
 
 
 def _require_admin(request: Request) -> dict | None:
-    expected_user, session_version = _active_admin_state(request)
+    expected_user, session_version, expected_fp = _active_admin_state(request)
     if not expected_user:
         return None
     return get_admin_session(
@@ -123,6 +129,7 @@ def _require_admin(request: Request) -> dict | None:
         expected_username=expected_user,
         secret_key=_signing_secret(request),
         expected_session_version=session_version,
+        expected_password_fp=expected_fp,
     )
 
 
@@ -190,7 +197,7 @@ async def setup_submit(
 
     settings = request.app.state.settings
     secret = _signing_secret(request)
-    verify_setup_csrf(request, csrf_token, secret)
+    verify_setup_csrf(request, csrf_token, secret, app_base_url=settings.app_base_url)
 
     clean_username = username.strip()
     clean_contact = agency_contact.strip()
@@ -263,6 +270,7 @@ async def setup_submit(
         settings,
         secret_key=secret,
         session_version=session_version,
+        password_fp=credential_fingerprint(secret, pw_hash),
     )
     return resp
 
@@ -299,17 +307,25 @@ async def login_submit(
     settings = request.app.state.settings
     clean_username = username.strip()
     client_ip = request.client.host if request.client else "unknown"
+    invalid_username = (
+        not clean_username
+        or len(clean_username) > MAX_USERNAME_LENGTH
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in clean_username)
+    )
+    rate_limit_user = "__invalid__" if invalid_username else clean_username
+    safe_log_user = clean_username[:MAX_USERNAME_LENGTH]
+    display_username = "" if invalid_username else clean_username
 
     with get_db(settings.database_path) as conn:
         db_account = get_admin_account(conn)
         ws = get_workspace_settings(conn, settings.agency_name, settings.agency_contact)
-        retry_after = check_login_rate_limit(conn, client_ip, clean_username)
+        retry_after = check_login_rate_limit(conn, client_ip, rate_limit_user)
 
     if retry_after > 0:
         logger.warning(
-            "Rate-limited admin login attempt ip=%s user=%s retry_after=%ds",
+            "Rate-limited admin login attempt ip=%r user=%r retry_after=%ds",
             client_ip,
-            clean_username,
+            safe_log_user,
             retry_after,
         )
         resp = request.app.state.templates.TemplateResponse(
@@ -318,21 +334,25 @@ async def login_submit(
             context={
                 "agency_name": ws["agency_name"],
                 "error": "Too many failed sign-in attempts. Please wait a few minutes and try again.",
-                "username": clean_username,
+                "username": display_username,
             },
             status_code=429,
         )
         resp.headers["Retry-After"] = str(retry_after)
         return resp
 
-    authed_user = verify_credentials(clean_username, password, settings, db_account=db_account)
+    authed_user = (
+        None
+        if invalid_username
+        else verify_credentials(clean_username, password, settings, db_account=db_account)
+    )
     if not authed_user:
         with get_db(settings.database_path) as conn:
-            record_failed_login(conn, client_ip, clean_username)
+            record_failed_login(conn, client_ip, rate_limit_user)
         logger.warning(
-            "Failed admin login attempt ip=%s user=%s",
+            "Failed admin login attempt ip=%r user=%r",
             client_ip,
-            clean_username,
+            safe_log_user,
         )
         return request.app.state.templates.TemplateResponse(
             request=request,
@@ -340,21 +360,28 @@ async def login_submit(
             context={
                 "agency_name": ws["agency_name"],
                 "error": "Invalid username or password.",
-                "username": clean_username,
+                "username": display_username,
             },
             status_code=401,
         )
 
+    secret = _signing_secret(request)
+    active_cred = (
+        db_account["password_hash"]
+        if (db_account and db_account.get("password_hash"))
+        else settings.admin_password
+    )
     with get_db(settings.database_path) as conn:
-        clear_failed_logins(conn, client_ip, clean_username)
+        clear_failed_logins(conn, client_ip, rate_limit_user)
         session_version = get_session_version(conn)
     resp = RedirectResponse(url="/admin", status_code=303)
     create_session_cookie(
         resp,
         authed_user,
         settings,
-        secret_key=_signing_secret(request),
+        secret_key=secret,
         session_version=session_version,
+        password_fp=credential_fingerprint(secret, active_cred),
     )
     return resp
 
@@ -364,6 +391,8 @@ async def logout(request: Request, csrf_token: str = Form(default="")):
     session = _require_admin(request)
     if session:
         verify_csrf(request, session, csrf_token)
+        with get_db(request.app.state.settings.database_path) as conn:
+            bump_session_version(conn)
     resp = RedirectResponse(url="/admin/login", status_code=303)
     clear_session_cookie(resp)
     return resp
@@ -534,14 +563,16 @@ async def update_account_route(
     with get_db(settings.database_path) as conn:
         new_session_version = update_admin_account(conn, clean_username, next_hash)
 
+    secret = _signing_secret(request)
     resp = JSONResponse({"ok": True, "username": clean_username})
     create_session_cookie(
         resp,
         clean_username,
         settings,
-        secret_key=_signing_secret(request),
+        secret_key=secret,
         csrf_token=session["csrf"],
         session_version=new_session_version,
+        password_fp=credential_fingerprint(secret, next_hash),
     )
     return resp
 

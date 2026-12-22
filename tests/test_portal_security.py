@@ -234,3 +234,11 @@ def test_wal_online_backup_captures_latest_committed_data(auth_client, test_sett
     finally:
         check.close()
 
+
+def test_corrupt_expiry_fails_closed_and_deliverable_domain_matching_is_strict():
+    from app.models import infer_deliverable_category, is_link_expired
+
+    assert is_link_expired("not-a-valid-date") is True
+    assert infer_deliverable_category("https://www.figma.com/file/abc") == "Figma"
+    assert infer_deliverable_category("https://figma.com.evil.example/file/abc") == "External Link"
+

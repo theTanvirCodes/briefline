@@ -56,6 +56,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with get_db(cfg.database_path) as conn:
             if cfg.has_explicit_secret_key:
                 _app.state.signing_secret = cfg.secret_key
+                if len(cfg.secret_key.strip()) < 32:
+                    logger.warning(
+                        "SECRET_KEY is shorter than 32 characters. "
+                        "Use at least 32 random bytes in production."
+                    )
             else:
                 _app.state.signing_secret = get_or_create_session_secret(conn)
                 logger.warning(
@@ -67,6 +72,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "First-run setup is open at /admin/setup without a SETUP_TOKEN. "
                     "Complete setup immediately or set ADMIN_PASSWORD / SETUP_TOKEN before exposing publicly."
                 )
+        if cfg.app_base_url.lower().startswith("https://") and not cfg.cookie_secure:
+            logger.warning(
+                "APP_BASE_URL uses https:// but COOKIE_SECURE is false. "
+                "Set COOKIE_SECURE=true in production."
+            )
         if cfg.seed_demo:
             seed_demo_data(cfg.database_path)
         yield
@@ -80,7 +90,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     if cfg.allowed_hosts:
-        application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(cfg.allowed_hosts))
+        effective_hosts = list(dict.fromkeys([*cfg.allowed_hosts, "127.0.0.1", "localhost"]))
+        application.add_middleware(TrustedHostMiddleware, allowed_hosts=effective_hosts)
 
     @application.middleware("http")
     async def apply_default_security_headers(request: Request, call_next):
@@ -88,6 +99,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if "x-frame-options" not in response.headers:
             for header, value in ADMIN_SECURITY_HEADERS.items():
                 response.headers.setdefault(header, value)
+        if not request.url.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-store, private")
         return response
 
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
